@@ -790,6 +790,14 @@
       align-items: center;
       gap: 4px;
     }
+    .wrong-history-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 190px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
     .wrong-history-item {
       font-size: 12px;
       color: #9f1239;
@@ -2721,8 +2729,7 @@
           }
         });
         return Array.from(mergedMap.values())
-          .sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0))
-          .slice(0, 10);
+          .sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0));
       };
 
       for (const [qId, lWrong] of Object.entries(local.wrongBook || {})) {
@@ -4237,7 +4244,7 @@
     }
 
     function getCanonicalAnswer(q, sessionAns) {
-      if (!q || !sessionAns || sessionAns === '我不会' || sessionAns === '已斩') return sessionAns;
+      if (!q || !sessionAns || sessionAns === '我不会' || sessionAns === '已斩' || sessionAns === '未作答') return sessionAns;
       if (!q.options) return sessionAns;
       const res = [];
       sessionAns.split('').forEach(k => {
@@ -4252,6 +4259,7 @@
       if (!q || !ansStr) return [];
       if (ansStr === '我不会') return ['🤷 我不会'];
       if (ansStr === '已斩') return ['⚔️ 已斩'];
+      if (ansStr === '未作答') return ['⏸️ 未作答'];
       const rawQ = getRawQuestion(q.id);
       const opts = useCanonical ? (rawQ && rawQ.options) : (q.options || (rawQ && rawQ.options));
       if (!Array.isArray(opts)) return [];
@@ -4266,38 +4274,73 @@
     function getWrongChoicesForQuestion(qId) {
       const rec = userStore.wrongBook ? userStore.wrongBook[qId] : null;
       const rawQ = getRawQuestion(qId);
-      const list = (rec && Array.isArray(rec.wrongChoices) && rec.wrongChoices.length > 0)
-        ? rec.wrongChoices.map(item => ({
-            canonicalAns: item.canonicalAns || '',
-            texts: (Array.isArray(item.texts) && item.texts.length > 0)
-              ? item.texts
-              : (rawQ ? resolveOptionTextsForAnswer(rawQ, item.canonicalAns || '', true) : []),
-            timestamp: item.timestamp || 0
-          })).filter(item => item.canonicalAns)
-        : [];
+      const mergedMap = new Map();
 
-      if (list.length > 0) return list;
+      const addChoice = (cAns, texts, ts) => {
+        if (!cAns) return;
+        const tVal = ts || 0;
+        const key = `${tVal}_${cAns}`;
+        if (mergedMap.has(key)) return;
+        const resolvedTexts = (Array.isArray(texts) && texts.length > 0)
+          ? texts
+          : (rawQ ? resolveOptionTextsForAnswer(rawQ, cAns, true) : []);
+        mergedMap.set(key, {
+          canonicalAns: cAns,
+          texts: resolvedTexts,
+          timestamp: tVal
+        });
+      };
+
+      if (rec && Array.isArray(rec.wrongChoices)) {
+        rec.wrongChoices.forEach(item => {
+          if (item && item.canonicalAns) addChoice(item.canonicalAns, item.texts, item.timestamp || 0);
+        });
+      }
 
       if (rec && rec.lastWrongAns) {
-        return [{
-          canonicalAns: rec.lastWrongAns,
-          texts: (Array.isArray(rec.lastWrongTexts) && rec.lastWrongTexts.length > 0)
-            ? rec.lastWrongTexts
-            : (rawQ ? resolveOptionTextsForAnswer(rawQ, rec.lastWrongAns, true) : []),
-          timestamp: rec.lastWrongTime || 0
-        }];
+        const hasSameLast = Array.from(mergedMap.values()).some(
+          x => x.canonicalAns === rec.lastWrongAns && Math.abs((x.timestamp || 0) - (rec.lastWrongTime || 0)) <= 2000
+        );
+        if (!hasSameLast) {
+          addChoice(rec.lastWrongAns, rec.lastWrongTexts, rec.lastWrongTime || 0);
+        }
       }
 
       const hist = userStore.history ? userStore.history[qId] : null;
       if (hist && !hist.isCorrect && hist.userAns) {
         const cAns = hist.canonicalUserAns || hist.userAns;
-        return [{
-          canonicalAns: cAns,
-          texts: rawQ ? resolveOptionTextsForAnswer(rawQ, cAns, true) : [],
-          timestamp: hist.timestamp || 0
-        }];
+        const hasSameHist = Array.from(mergedMap.values()).some(
+          x => x.canonicalAns === cAns && Math.abs((x.timestamp || 0) - (hist.timestamp || 0)) <= 2000
+        );
+        if (!hasSameHist) {
+          addChoice(cAns, null, hist.timestamp || 0);
+        }
       }
-      return [];
+
+      // 兼容回填：从混刷会话存档中找回历史错选记录
+      if (userStore.mixedSessions) {
+        ['mixed_random', 'mixed_order'].forEach(sk => {
+          const sess = userStore.mixedSessions[sk];
+          const ansRec = sess && sess.answers ? sess.answers[qId] : null;
+          if (!ansRec || ansRec.isCorrect || !ansRec.userAns) return;
+          let cAns = ansRec.userAns;
+          if (cAns !== '我不会' && cAns !== '已斩' && cAns !== '未作答' && Array.isArray(ansRec.shuffledOrder)) {
+            const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+            const mapped = [];
+            cAns.split('').forEach(k => {
+              const pos = letters.indexOf(k);
+              mapped.push((pos >= 0 && ansRec.shuffledOrder[pos]) ? ansRec.shuffledOrder[pos] : k);
+            });
+            cAns = mapped.sort().join('');
+          }
+          const alreadyHasAns = Array.from(mergedMap.values()).some(x => x.canonicalAns === cAns);
+          if (!alreadyHasAns) {
+            addChoice(cAns, null, sess.updatedAt || 0);
+          }
+        });
+      }
+
+      return Array.from(mergedMap.values()).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     }
 
     function getPreviouslyWrongCanonicalKeys(qId) {
@@ -4308,7 +4351,7 @@
       const historyChoices = getWrongChoicesForQuestion(qId);
       historyChoices.forEach(item => {
         const cAns = item.canonicalAns || '';
-        if (!cAns || cAns === '我不会' || cAns === '已斩') return;
+        if (!cAns || cAns === '我不会' || cAns === '已斩' || cAns === '未作答') return;
         cAns.split('').forEach(k => {
           if (!ansSet.has(k)) keys.add(k);
         });
@@ -4806,6 +4849,8 @@
     function recordAnswerResult(q, userAns, isCorrect) {
       const now = Date.now();
       const canonicalAns = getCanonicalAnswer(q, userAns);
+      const prevHist = userStore.history ? userStore.history[q.id] : null;
+
       userStore.history[q.id] = {
         answered: true,
         userAns: userAns,
@@ -4816,20 +4861,21 @@
       };
 
       if (!isCorrect) {
+        const rawQ = getRawQuestion(q.id) || q;
         const selectedTexts = resolveOptionTextsForAnswer(q, userAns, false);
         const choiceEntry = {
           canonicalAns: canonicalAns,
           texts: selectedTexts,
           timestamp: now
         };
-        // 错题累加次数并记录具体选错了哪个选项（按文本+原字母，兼容随机打乱）
+        // 错题累加次数并完整保留之前所有错选选项（兼容旧 history 迁移，不丢历史记录）
         if (!userStore.wrongBook[q.id]) {
           userStore.wrongBook[q.id] = {
             count: 1,
             lastWrongTime: now,
             lastWrongAns: canonicalAns,
             lastWrongTexts: selectedTexts,
-            wrongChoices: [choiceEntry]
+            wrongChoices: []
           };
         } else {
           userStore.wrongBook[q.id].count = Number(userStore.wrongBook[q.id].count || 0) + 1;
@@ -4839,9 +4885,24 @@
           if (!Array.isArray(userStore.wrongBook[q.id].wrongChoices)) {
             userStore.wrongBook[q.id].wrongChoices = [];
           }
-          userStore.wrongBook[q.id].wrongChoices.unshift(choiceEntry);
-          userStore.wrongBook[q.id].wrongChoices = userStore.wrongBook[q.id].wrongChoices.slice(0, 10);
         }
+
+        const list = userStore.wrongBook[q.id].wrongChoices;
+        if (prevHist && !prevHist.isCorrect && prevHist.userAns) {
+          const prevCanonical = prevHist.canonicalUserAns || prevHist.userAns;
+          const prevTs = prevHist.timestamp || 0;
+          const alreadyHasPrev = list.some(x => x.canonicalAns === prevCanonical && (x.timestamp || 0) === prevTs);
+          if (!alreadyHasPrev) {
+            list.push({
+              canonicalAns: prevCanonical,
+              texts: resolveOptionTextsForAnswer(rawQ, prevCanonical, true),
+              timestamp: prevTs
+            });
+          }
+        }
+
+        list.unshift(choiceEntry);
+        list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         if (userStore.slashedBook && userStore.slashedBook[q.id]?.slashed) {
           userStore.slashedBook[q.id] = { slashed: false, timestamp: now };
         }
@@ -4940,7 +5001,7 @@
         wrongTag.style.display = 'none';
       }
 
-      // 渲染历史上每次做错具体选了什么选项，帮助区分易混坑点
+      // 渲染历史上每次做错具体选了什么选项，全部列出帮助区分易混坑点
       const wrongHistBox = document.getElementById('analysisWrongHistoryBox');
       if (wrongHistBox) {
         const wrongChoices = getWrongChoicesForQuestion(q.id);
@@ -4948,12 +5009,17 @@
         if (wrongChoices.length > 0) {
           wrongHistBox.style.display = 'flex';
           const ansSet = new Set((rawQ.answer || '').split(''));
-          const itemsHtml = wrongChoices.slice(0, 4).map((rec, idx) => {
+          const itemsHtml = wrongChoices.map((rec, idx) => {
             const timeLabel = rec.timestamp > 0 ? formatShortDateTime(rec.timestamp) : '此前记录';
-            const seqLabel = idx === 0 ? `最近错选 (${timeLabel})` : `第${idx + 1}近错选 (${timeLabel})`;
+            const roundOrder = wrongChoices.length - idx;
+            const seqLabel = idx === 0
+              ? `最近 · 第${roundOrder}次 (${timeLabel})`
+              : `第${roundOrder}次 (${timeLabel})`;
             let detailHtml = '';
             if (rec.canonicalAns === '我不会') {
               detailHtml = '<span>点了「🤷 我不会」</span>';
+            } else if (rec.canonicalAns === '未作答') {
+              detailHtml = '<span>当时「⏸️ 未作答」</span>';
             } else if (rawQ.type === 'multiple') {
               const pickedSet = new Set(rec.canonicalAns.split(''));
               const extraTexts = [];
@@ -4981,8 +5047,8 @@
             `;
           }).join('');
           wrongHistBox.innerHTML = `
-            <div class="wrong-history-title">📌 历史错选记录（辨析防再踩坑）：</div>
-            ${itemsHtml}
+            <div class="wrong-history-title">📌 全部历史错选记录（共 ${wrongChoices.length} 次 · 按最新在前）：</div>
+            <div class="wrong-history-list">${itemsHtml}</div>
           `;
         } else {
           wrongHistBox.style.display = 'none';
