@@ -2068,8 +2068,8 @@
             <span>🔀 选项随机</span>
           </label>
           <!-- 常规刷题自动下一题选项 -->
-          <label id="autoNextToggleLabel" style="font-size:12px; color:var(--text-sub); display:flex; align-items:center; gap:4px; cursor:pointer;" title="答对自动切下一题">
-            <input type="checkbox" id="autoNextToggle" checked style="accent-color:var(--primary);">
+          <label id="autoNextToggleLabel" style="font-size:12px; color:var(--text-sub); display:flex; align-items:center; gap:4px; cursor:pointer;" title="答对自动切下一题 (默认关闭)">
+            <input type="checkbox" id="autoNextToggle" style="accent-color:var(--primary);" onchange="handleAutoNextToggleChange()">
             <span>自动下一题</span>
           </label>
           <button class="btn-sm btn-secondary" onclick="openSheetModal()" style="padding:4px 10px;">📋 答题卡</button>
@@ -2299,7 +2299,8 @@
       reciteProgress: {}, // 错题背诵/重练精确位置记忆：moduleKey -> { qId, index, updatedAt }
       bookmarks: {},      // 重点标记题库：qId -> { marked: true|false, timestamp: 0 }
       settings: {
-        autoNext: true,
+        autoNext: false,
+        autoNextEnabled: false,
         sound: true,
         shuffleOptions: true
       },
@@ -3881,6 +3882,17 @@
       showToast(enabled ? '🔀 选项随机已开启 (每次做题顺序打乱)' : '📋 选项随机已关闭 (恢复默认 ABCD 顺序)');
     }
 
+    function handleAutoNextToggleChange() {
+      const checkbox = document.getElementById('autoNextToggle');
+      const enabled = !!(checkbox && checkbox.checked);
+      if (!userStore.settings) userStore.settings = {};
+      userStore.settings.autoNextEnabled = enabled;
+      userStore.settings.autoNext = enabled;
+      saveStore(false);
+      if (!enabled) clearAutoNextTimer();
+      showToast(enabled ? '⚡ 已开启答对自动下一题' : '✋ 已关闭自动下一题，写完留在当前题');
+    }
+
     function retryCurrentQuestion() {
       const q = currentQuestions[currentIndex];
       if (!q) return;
@@ -3915,6 +3927,10 @@
       document.getElementById('examTimerDisplay').style.display = isExam ? 'inline-block' : 'none';
       document.getElementById('btnExamSubmit').style.display = isExam ? 'inline-flex' : 'none';
       document.getElementById('autoNextToggleLabel').style.display = isExam ? 'none' : 'flex';
+      const autoNextToggle = document.getElementById('autoNextToggle');
+      if (autoNextToggle) {
+        autoNextToggle.checked = !!(userStore.settings && userStore.settings.autoNextEnabled);
+      }
 
       const shuffleToggleLabel = document.getElementById('shuffleOptionsToggleLabel');
       if (shuffleToggleLabel) {
@@ -4124,11 +4140,6 @@
               else el.classList.remove('selected-exam');
             }
           });
-
-          // 自动跳转下一题
-          if (currentIndex < currentQuestions.length - 1) {
-            setTimeout(() => { nextQuestion(); }, 350);
-          }
         } else {
           // 多选：勾选与取消勾选
           const el = document.getElementById('opt_' + optKey);
@@ -4276,9 +4287,6 @@
             else el.classList.remove('selected-exam');
           }
         });
-        if (currentIndex < currentQuestions.length - 1) {
-          setTimeout(() => { nextQuestion(); }, 350);
-        }
       } else {
         // 常规刷题
         const actionBar = document.getElementById('quizActionBar'); if (actionBar) actionBar.style.display = 'none';
@@ -4341,11 +4349,7 @@
       if (currentMode === 'exam') {
         // 模考模式下标记为放弃/我不会
         examAnswers[q.id] = { userAns: '我不会', isCorrect: false };
-        if (currentIndex < currentQuestions.length - 1) {
-          setTimeout(() => { nextQuestion(); }, 250);
-        } else {
-          renderCurrentQuestion();
-        }
+        renderCurrentQuestion();
         return;
       }
 
@@ -5233,7 +5237,8 @@
           reciteProgress: {},
           bookmarks: {},
           settings: {
-            autoNext: true,
+            autoNext: false,
+            autoNextEnabled: false,
             sound: true,
             shuffleOptions: true
           },
