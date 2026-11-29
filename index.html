@@ -1295,6 +1295,95 @@
       color: #b45309;
     }
 
+    .mode-card.slashed-mode {
+      border-color: #a7f3d0;
+      background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%);
+    }
+    .mode-card-badge.emerald {
+      background: #d1fae5;
+      color: #047857;
+    }
+    .slashed-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 290px;
+      overflow-y: auto;
+      margin-top: 10px;
+      padding-right: 2px;
+    }
+    .slashed-list.expanded {
+      max-height: none;
+      overflow-y: visible;
+    }
+    .slashed-item-card {
+      background: #ffffff;
+      border: 1px solid #d1fae5;
+      border-radius: 10px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .slashed-item-card:hover {
+      background: #f0fdf4;
+      border-color: #6ee7b7;
+    }
+    .slashed-item-idx {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 800;
+      color: #047857;
+      background: #d1fae5;
+      border-radius: 6px;
+      padding: 2px 7px;
+      margin-top: 1px;
+    }
+    .slashed-item-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .slashed-item-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .slashed-item-stem {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      line-height: 1.45;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .btn-unslash-mini {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid #e2e8f0;
+      background: #f8fafc;
+      color: #475569;
+      cursor: pointer;
+      align-self: center;
+    }
+    .btn-unslash-mini:hover {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: #b91c1c;
+    }
+
     /* ⚔️ 斩掉错题按钮样式 */
     .btn-slash-wrong {
       font-family: inherit;
@@ -2011,6 +2100,18 @@
           </div>
         </div>
 
+        <!-- 模式三点八：已斩题目列表 (按斩题先后顺序列出) -->
+        <div class="mode-card slashed-mode" id="slashedModeCard">
+          <div class="mode-icon-box" style="background:#d1fae5;">⚔️</div>
+          <div class="mode-card-title">
+            <span>已斩题目列表</span>
+            <span class="mode-card-badge emerald" id="badgeSlashedNum">0 题已斩</span>
+          </div>
+          <div class="mode-card-desc">所有已斩掉的题目按斩题先后顺序列出，点击任意题目可直接看解析，也可按序背诵、重刷或撤回。</div>
+          <div id="slashedModeControls" style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; align-items:center;"></div>
+          <div class="slashed-list" id="slashedQuestionsList"></div>
+        </div>
+
         <!-- 模式四：数据管理与重置 -->
         <div class="mode-card" onclick="openResetModal()">
           <div class="mode-icon-box">💾</div>
@@ -2298,6 +2399,7 @@
       wrongRounds: [],    // 每遍刷题保存的错题记录：[{ id, roundNo, label, sourceToken, createdAt, updatedAt, dateStr, totalCount, wrongIds, slashedIds, reciteIndex, reciteQId, practiceIndex, practiceQId }]
       reciteProgress: {}, // 错题背诵/重练精确位置记忆：moduleKey -> { qId, index, updatedAt }
       bookmarks: {},      // 重点标记题库：qId -> { marked: true|false, timestamp: 0 }
+      slashedBook: {},    // 已斩题目先后记录：qId -> { slashed: true|false, timestamp: 0 }
       settings: {
         autoNext: false,
         autoNextEnabled: false,
@@ -2373,6 +2475,11 @@
         currentWrongCategoryTitle = isReciteMode ? '⭐ 重点标记 · 背诵模式' : '⭐ 重点标记 · 刷题模式';
         document.getElementById('quizModeLabel').textContent = currentWrongCategoryTitle;
         saveWrongProgressForCurrent(false);
+      } else if (currentMode === 'slashed') {
+        currentModuleKey = 'slashed_' + currentWrongStudyMode;
+        currentWrongCategoryTitle = isReciteMode ? '⚔️ 已斩题目 · 背诵模式' : '⚔️ 已斩题目 · 重刷模式';
+        document.getElementById('quizModeLabel').textContent = currentWrongCategoryTitle;
+        saveWrongProgressForCurrent(false);
       }
 
       showToast(isReciteMode ? '已切换为：📖 背题模式 (答案与解析全显)' : '已切换为：✍️ 做题模式 (隐藏答案闭卷自测)');
@@ -2407,18 +2514,19 @@
 
     function updateSlashButtonsUI(q) {
       const canSlash = !!(q && currentMode !== 'exam');
+      const isSlashedMode = (currentMode === 'slashed');
       const inWrong = !!(q && (currentMode === 'wrong' || isQuestionInWrongBook(q.id)));
 
       const btnSlashTop = document.getElementById('btnSlashTop');
       if (btnSlashTop) {
         btnSlashTop.style.display = canSlash ? 'inline-flex' : 'none';
-        btnSlashTop.textContent = inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题';
+        btnSlashTop.textContent = isSlashedMode ? '↩️ 撤回已斩' : (inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题');
       }
 
       const btnSlashAction = document.getElementById('btnSlashAction');
       if (btnSlashAction) {
         btnSlashAction.style.display = (canSlash && currentMode !== 'exam_review') ? 'inline-flex' : 'none';
-        btnSlashAction.textContent = inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题';
+        btnSlashAction.textContent = isSlashedMode ? '↩️ 撤回已斩' : (inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题');
       }
 
       const wrongBar = document.getElementById('wrongModeActionBar');
@@ -2428,7 +2536,7 @@
 
       const btnSlashAnalysis = document.getElementById('btnSlashAnalysis');
       if (btnSlashAnalysis) {
-        btnSlashAnalysis.textContent = inWrong ? '⚔️ 斩掉错题 (移出错题本)' : '⚔️ 斩掉此题 (直接下一题)';
+        btnSlashAnalysis.textContent = isSlashedMode ? '↩️ 撤回已斩状态' : (inWrong ? '⚔️ 斩掉错题 (移出错题本)' : '⚔️ 斩掉此题 (直接下一题)');
       }
     }
 
@@ -2458,6 +2566,7 @@
           if (!Array.isArray(userStore.wrongRounds)) userStore.wrongRounds = [];
           if (!userStore.reciteProgress) userStore.reciteProgress = {};
           if (!userStore.bookmarks) userStore.bookmarks = {};
+          if (!userStore.slashedBook) userStore.slashedBook = {};
           if (!userStore.settings) userStore.settings = {};
           if (userStore.settings.shuffleOptions === undefined) {
             userStore.settings.shuffleOptions = true;
@@ -2524,6 +2633,7 @@
         wrongRounds: Array.isArray(remote.wrongRounds) ? remote.wrongRounds.map(r => ({ ...r, wrongIds: [...(r.wrongIds || [])], slashedIds: [...(r.slashedIds || [])] })) : [],
         reciteProgress: { ...(remote.reciteProgress || {}) },
         bookmarks: { ...(remote.bookmarks || {}) },
+        slashedBook: { ...(remote.slashedBook || {}) },
         settings: { ...(remote.settings || {}), ...(local.settings || {}) },
         last_modified: Math.max(local.last_modified || 0, remote.last_modified || 0)
       };
@@ -2658,6 +2768,16 @@
         const rBm = merged.bookmarks[qId];
         if (!rBm || (lBm?.timestamp || 0) > (rBm?.timestamp || 0)) {
           merged.bookmarks[qId] = lBm;
+          hasChanges = true;
+          localHasNewer = true;
+        }
+      }
+
+      // 8. 合并已斩题目顺序记录 (按 timestamp 最新优先，支持跨端斩题与撤回)
+      for (const [qId, lSl] of Object.entries(local.slashedBook || {})) {
+        const rSl = merged.slashedBook[qId];
+        if (!rSl || (lSl?.timestamp || 0) > (rSl?.timestamp || 0)) {
+          merged.slashedBook[qId] = lSl;
           hasChanges = true;
           localHasNewer = true;
         }
@@ -2829,6 +2949,9 @@
     let wrongSessionAnswers = {}; // 错题重刷独立作答状态，确保重刷时选项干净未答、绝不提前剧透答案！
     let mixedSessionAnswers = {}; // 全库随机刷/顺序连刷独立作答状态，确保进入时不剧透历史答案
     let bookmarkSessionAnswers = {}; // 重点标记题库独立作答状态
+    let slashedSessionAnswers = {}; // 已斩题目重刷独立作答状态
+    let currentSlashedSortOrder = 'asc'; // 'asc' (先斩在前) | 'desc' (新斩在前)
+    let isSlashedListExpanded = false;
     let currentMixedOrder = 'random'; // 'random' | 'order'
     let currentSavedRoundId = null;   // 若正在背/刷某一遍存档，则指向其 round.id
     let currentWrongSessionToken = ''; // 本次错题重练的防重存档标识
@@ -2874,7 +2997,7 @@
         }
       }
       clearAutoNextTimer();
-      if (currentMode === 'wrong' || currentMode === 'bookmark') {
+      if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
         saveWrongProgressForCurrent(true);
       } else if (currentMode === 'mixed') {
         persistCurrentMixedSession(true);
@@ -3019,6 +3142,7 @@
       renderMixedModeCardControls();
       renderWrongRoundsList();
       renderBookmarkModeCard();
+      renderSlashedModeCard();
     }
 
     function renderBookmarkModeCard() {
@@ -3074,6 +3198,187 @@
 
       if (currentIndex > 0) {
         showToast(`已恢复上次标记题${isReciteMode ? '背诵' : '刷题'}位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+      }
+
+      setupQuizSession();
+    }
+
+    function escapeSlashedHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function getSlashedEntries(order = currentSlashedSortOrder) {
+      const slashedMap = new Map();
+      const tombstoneMap = new Map();
+
+      for (const [qId, rec] of Object.entries(userStore.slashedBook || {})) {
+        if (!rec) continue;
+        const ts = rec.timestamp || 0;
+        if (rec.slashed) {
+          slashedMap.set(qId, Math.max(slashedMap.get(qId) || 0, ts));
+        } else {
+          tombstoneMap.set(qId, Math.max(tombstoneMap.get(qId) || 0, ts));
+        }
+      }
+
+      // 兼容升级前已斩题目（错题本 removedTime、做题历史 '已斩'、每遍错题存档 slashedIds）
+      const mergeLegacy = (qId, candidateTs) => {
+        if (!qId || !candidateTs || isQuestionInWrongBook(qId)) return;
+        const tombTs = tombstoneMap.get(qId) || 0;
+        if (candidateTs <= tombTs) return;
+        slashedMap.set(qId, Math.max(slashedMap.get(qId) || 0, candidateTs));
+      };
+
+      for (const [qId, w] of Object.entries(userStore.wrongBook || {})) {
+        if (w && w.removedTime > 0 && w.removedTime >= (w.lastWrongTime || 0)) {
+          mergeLegacy(qId, w.removedTime);
+        }
+      }
+      for (const [qId, h] of Object.entries(userStore.history || {})) {
+        if (h && h.userAns === '已斩') {
+          mergeLegacy(qId, h.timestamp || 1);
+        }
+      }
+      if (Array.isArray(userStore.wrongRounds)) {
+        userStore.wrongRounds.forEach(round => {
+          if (!round || !Array.isArray(round.slashedIds)) return;
+          const rTs = round.updatedAt || round.createdAt || 1;
+          round.slashedIds.forEach(qId => mergeLegacy(qId, rTs));
+        });
+      }
+
+      const origOrderMap = new Map();
+      ALL_QUESTIONS.forEach((q, idx) => origOrderMap.set(q.id, idx));
+
+      const entries = [];
+      for (const [qId, slashedAt] of slashedMap.entries()) {
+        if (isQuestionInWrongBook(qId)) continue;
+        const tombTs = tombstoneMap.get(qId) || 0;
+        if (slashedAt <= tombTs && tombTs > 0) continue;
+        const q = getRawQuestion(qId);
+        if (!q) continue;
+        entries.push({
+          q,
+          slashedAt,
+          origIdx: origOrderMap.get(qId) ?? 999999
+        });
+      }
+
+      entries.sort((a, b) => {
+        if (order === 'desc') {
+          return (b.slashedAt - a.slashedAt) || (a.origIdx - b.origIdx);
+        }
+        return (a.slashedAt - b.slashedAt) || (a.origIdx - b.origIdx);
+      });
+
+      return entries;
+    }
+
+    function toggleSlashedSortOrder() {
+      currentSlashedSortOrder = (currentSlashedSortOrder === 'asc') ? 'desc' : 'asc';
+      renderSlashedModeCard();
+      showToast(currentSlashedSortOrder === 'asc' ? '🕒 已切换为：先斩在前 (按斩题先后顺序)' : '🕒 已切换为：新斩在前 (最近斩的在前)');
+    }
+
+    function toggleSlashedListExpand() {
+      isSlashedListExpanded = !isSlashedListExpanded;
+      renderSlashedModeCard();
+    }
+
+    function unslashQuestion(qId, evt) {
+      if (evt && evt.stopPropagation) evt.stopPropagation();
+      const now = Date.now();
+      if (!userStore.slashedBook) userStore.slashedBook = {};
+      userStore.slashedBook[qId] = { slashed: false, timestamp: now };
+
+      if (userStore.wrongBook && userStore.wrongBook[qId] && (userStore.wrongBook[qId].lastWrongTime || 0) > 0 && (userStore.wrongBook[qId].removedTime || 0) > 0) {
+        userStore.wrongBook[qId].removedTime = 0;
+      }
+
+      userStore.last_modified = now;
+      saveStore(true);
+      updateHomeStats();
+      showToast('↩️ 已撤回该题的已斩状态');
+    }
+
+    function renderSlashedModeCard() {
+      const badge = document.getElementById('badgeSlashedNum');
+      const controls = document.getElementById('slashedModeControls');
+      const listEl = document.getElementById('slashedQuestionsList');
+      const entries = getSlashedEntries(currentSlashedSortOrder);
+      const count = entries.length;
+
+      if (badge) {
+        badge.textContent = `${count} 题已斩`;
+      }
+
+      if (controls) {
+        const sortLabel = (currentSlashedSortOrder === 'asc') ? '🕒 先斩在前 ↑' : '🕒 新斩在前 ↓';
+        controls.innerHTML = `
+          <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 10px;" onclick="toggleSlashedSortOrder()" title="切换先斩在前 / 新斩在前">${sortLabel}</button>
+          <button class="btn-sm btn-primary" style="font-size:12px; padding:5px 12px; background:#059669;" onclick="startSlashedQuiz('recite')">📖 按序背诵 (${count})</button>
+          <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 12px;" onclick="startSlashedQuiz('practice')">✍️ 按序重刷 (${count})</button>
+          ${count > 5 ? `<button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 10px;" onclick="toggleSlashedListExpand()">${isSlashedListExpanded ? '↕️ 收起列表' : `↕️ 展开全部 (${count})`}</button>` : ''}
+        `;
+      }
+
+      if (!listEl) return;
+      listEl.className = 'slashed-list' + (isSlashedListExpanded ? ' expanded' : '');
+
+      if (count === 0) {
+        listEl.innerHTML = '<div style="font-size:12px; color:var(--text-muted); padding:6px 0;">暂无已斩题目——刷题或背题时点击「⚔️ 斩掉」(或按 X 键)，已斩题目会按先后顺序自动列在这里。</div>';
+        return;
+      }
+
+      listEl.innerHTML = entries.map((item, idx) => {
+        const { q, slashedAt } = item;
+        const typeLabel = q.type === 'single' ? '单选' : '多选';
+        const timeStr = (slashedAt && slashedAt > 1000) ? formatShortDateTime(slashedAt) : '历史已斩';
+        return `
+          <div class="slashed-item-card" onclick="startSlashedQuiz('recite', ${idx})" title="点击查看本题详情与解析">
+            <span class="slashed-item-idx">#${idx + 1}</span>
+            <div class="slashed-item-body">
+              <div class="slashed-item-meta">
+                <span style="color:#047857; font-weight:700;">${typeLabel}</span>
+                <span>🕒 ${timeStr}</span>
+                <span style="color:#059669; font-weight:700;">答案：${escapeSlashedHtml(q.answer)}</span>
+              </div>
+              <div class="slashed-item-stem">${escapeSlashedHtml(q.stem)}</div>
+            </div>
+            <button class="btn-unslash-mini" onclick="unslashQuestion('${q.id}', event)" title="撤回已斩状态">↩️ 撤回</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function startSlashedQuiz(mode = 'recite', jumpIndex = null) {
+      const entries = getSlashedEntries(currentSlashedSortOrder);
+      if (entries.length === 0) {
+        alert('⚔️ 暂无已斩题目！\n\n刷题或背题时点击「⚔️ 斩掉」(或按 X 键) 即可按先后顺序收录于此。');
+        return;
+      }
+
+      currentMode = 'slashed';
+      isReciteMode = (mode === 'recite');
+      currentWrongStudyMode = mode;
+      currentSavedRoundId = null;
+      currentWrongSessionToken = 'sl_' + Date.now();
+      currentModuleKey = 'slashed_' + mode;
+      currentWrongCategoryTitle = isReciteMode ? '⚔️ 已斩题目 · 背诵模式' : '⚔️ 已斩题目 · 重刷模式';
+      slashedSessionAnswers = {};
+      currentQuestions = entries.map(e => createSessionQuestion(e.q, null, isShuffleOptionsEnabled()));
+
+      if (typeof jumpIndex === 'number' && jumpIndex >= 0 && jumpIndex < currentQuestions.length) {
+        currentIndex = jumpIndex;
+      } else {
+        currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
+        if (currentIndex > 0) {
+          showToast(`已恢复上次已斩题目${isReciteMode ? '背诵' : '重刷'}位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+        }
       }
 
       setupQuizSession();
@@ -3318,7 +3623,7 @@
     }
 
     function saveWrongProgressForCurrent(triggerCloud = false) {
-      if ((currentMode !== 'wrong' && currentMode !== 'bookmark') || !currentQuestions || currentQuestions.length === 0) return;
+      if ((currentMode !== 'wrong' && currentMode !== 'bookmark' && currentMode !== 'slashed') || !currentQuestions || currentQuestions.length === 0) return;
       const q = currentQuestions[currentIndex];
       if (!q) return;
       const now = Date.now();
@@ -3871,6 +4176,7 @@
         const isAnswered = (currentMode === 'exam') ? !!examAnswers[q.id] :
                            (currentMode === 'wrong') ? !!wrongSessionAnswers[q.id] :
                            (currentMode === 'bookmark') ? !!bookmarkSessionAnswers[q.id] :
+                           (currentMode === 'slashed') ? !!slashedSessionAnswers[q.id] :
                            (currentMode === 'mixed') ? !!mixedSessionAnswers[q.id] :
                            !!userStore.history[q.id];
         if (!isAnswered && currentMode !== 'exam_review') {
@@ -3902,6 +4208,8 @@
         delete wrongSessionAnswers[q.id];
       } else if (currentMode === 'bookmark') {
         delete bookmarkSessionAnswers[q.id];
+      } else if (currentMode === 'slashed') {
+        delete slashedSessionAnswers[q.id];
       } else if (currentMode === 'mixed') {
         delete mixedSessionAnswers[q.id];
         persistCurrentMixedSession(false);
@@ -3948,7 +4256,7 @@
 
       const btnToggle = document.getElementById('btnQuizModeToggle');
       if (btnToggle) {
-        if (currentMode === 'wrong' || currentMode === 'bookmark') {
+        if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
           btnToggle.style.display = 'inline-flex';
           updateQuizModeToggleBtn();
         } else {
@@ -3971,7 +4279,7 @@
       // 实时保存用户在当前模块下的做题位置
       if (currentMode === 'mixed') {
         persistCurrentMixedSession(false);
-      } else if (currentMode === 'wrong' || currentMode === 'bookmark') {
+      } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
         saveWrongProgressForCurrent(false);
       } else if (currentModuleKey) {
         if (!userStore.moduleProgress) userStore.moduleProgress = {};
@@ -3991,6 +4299,7 @@
       if (currentMode === 'mixed') modeTitle = (currentMixedOrder === 'random') ? '🎲 随机乱序刷' : '🔢 顺序连贯刷';
       else if (currentMode === 'wrong') modeTitle = currentWrongCategoryTitle || '📕 错题攻坚';
       else if (currentMode === 'bookmark') modeTitle = currentWrongCategoryTitle || '⭐ 重点标记';
+      else if (currentMode === 'slashed') modeTitle = currentWrongCategoryTitle || '⚔️ 已斩题目';
       else if (currentMode === 'exam') modeTitle = '⏱️ 全真模考';
       else if (currentMode === 'exam_review') modeTitle = '🔍 模考复盘';
       else modeTitle = q.chapter_title;
@@ -4018,6 +4327,8 @@
         answeredRecord = wrongSessionAnswers[q.id] || null;
       } else if (currentMode === 'bookmark') {
         answeredRecord = bookmarkSessionAnswers[q.id] || null;
+      } else if (currentMode === 'slashed') {
+        answeredRecord = slashedSessionAnswers[q.id] || null;
       } else if (currentMode === 'mixed') {
         answeredRecord = mixedSessionAnswers[q.id] || null;
       } else {
@@ -4030,7 +4341,7 @@
       const optionsContainer = document.getElementById('optionsContainer');
       currentMultiSelection.clear();
 
-      const inRecite = (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark'));
+      const inRecite = (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed'));
 
       optionsContainer.innerHTML = q.options.map(opt => {
         const isCorrectOpt = q.answer.includes(opt.key);
@@ -4099,7 +4410,7 @@
           nextBtn.textContent = '🏁 完成交卷';
         } else if (currentMode === 'exam_review') {
           nextBtn.textContent = '📋 返回成绩单';
-        } else if (currentMode === 'wrong' || currentMode === 'bookmark') {
+        } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
           nextBtn.textContent = isReciteMode ? '🏁 背完本轮 (去重刷)' : '🏁 完成本轮 (背诵/重刷)';
         } else if (currentMode === 'mixed') {
           nextBtn.textContent = '🏁 完成本轮 (背诵错题/重刷)';
@@ -4115,7 +4426,7 @@
     // 8. 用户点击选项与判分 (驾考即选即判)
     // ==========================================
     function handleOptionClick(optKey) {
-      if (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark')) {
+      if (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed')) {
         showToast('💡 当前为背题模式，答案与解析已完全呈现。若要自测可点击右上角“✍️ 切为做题模式”');
         return;
       }
@@ -4187,6 +4498,24 @@
             if (el) el.classList.add('selected-multi');
           }
         }
+      } else if (currentMode === 'slashed') {
+        // ================= 已斩题目重刷模式 (独立会话不剧透历史答案) =================
+        if (slashedSessionAnswers[q.id]) {
+          return;
+        }
+
+        if (q.type === 'single') {
+          judgeSingleAnswer(optKey);
+        } else {
+          const el = document.getElementById('opt_' + optKey);
+          if (currentMultiSelection.has(optKey)) {
+            currentMultiSelection.delete(optKey);
+            if (el) el.classList.remove('selected-multi');
+          } else {
+            currentMultiSelection.add(optKey);
+            if (el) el.classList.add('selected-multi');
+          }
+        }
       } else if (currentMode === 'mixed') {
         // ================= 全库随机刷 / 顺序连刷 (本次会话独立作答，未答前不剧透) =================
         if (mixedSessionAnswers[q.id]) {
@@ -4237,6 +4566,8 @@
         wrongSessionAnswers[q.id] = { userAns, isCorrect };
       } else if (currentMode === 'bookmark') {
         bookmarkSessionAnswers[q.id] = { userAns, isCorrect };
+      } else if (currentMode === 'slashed') {
+        slashedSessionAnswers[q.id] = { userAns, isCorrect };
       } else if (currentMode === 'mixed') {
         mixedSessionAnswers[q.id] = { userAns, isCorrect, shuffledOrder: q._shuffledKeys || null };
         persistCurrentMixedSession(false);
@@ -4294,6 +4625,8 @@
           wrongSessionAnswers[q.id] = { userAns, isCorrect };
         } else if (currentMode === 'bookmark') {
           bookmarkSessionAnswers[q.id] = { userAns, isCorrect };
+        } else if (currentMode === 'slashed') {
+          slashedSessionAnswers[q.id] = { userAns, isCorrect };
         } else if (currentMode === 'mixed') {
           mixedSessionAnswers[q.id] = { userAns, isCorrect, shuffledOrder: q._shuffledKeys || null };
           persistCurrentMixedSession(false);
@@ -4332,6 +4665,9 @@
           userStore.wrongBook[q.id].count = Number(userStore.wrongBook[q.id].count || 0) + 1;
           userStore.wrongBook[q.id].lastWrongTime = Date.now();
         }
+        if (userStore.slashedBook && userStore.slashedBook[q.id]?.slashed) {
+          userStore.slashedBook[q.id] = { slashed: false, timestamp: Date.now() };
+        }
       }
 
       userStore.last_modified = Date.now();
@@ -4360,6 +4696,9 @@
       } else if (currentMode === 'bookmark') {
         if (bookmarkSessionAnswers[q.id]) return;
         bookmarkSessionAnswers[q.id] = { userAns: '我不会', isCorrect: false };
+      } else if (currentMode === 'slashed') {
+        if (slashedSessionAnswers[q.id]) return;
+        slashedSessionAnswers[q.id] = { userAns: '我不会', isCorrect: false };
       } else if (currentMode === 'mixed') {
         if (mixedSessionAnswers[q.id]) return;
         mixedSessionAnswers[q.id] = { userAns: '我不会', isCorrect: false, shuffledOrder: q._shuffledKeys || null };
@@ -4460,12 +4799,45 @@
       currentMultiSelection.clear();
 
       const now = Date.now();
+      if (currentMode === 'slashed') {
+        if (!userStore.slashedBook) userStore.slashedBook = {};
+        userStore.slashedBook[q.id] = { slashed: false, timestamp: now };
+        if (userStore.wrongBook && userStore.wrongBook[q.id] && (userStore.wrongBook[q.id].lastWrongTime || 0) > 0 && (userStore.wrongBook[q.id].removedTime || 0) > 0) {
+          userStore.wrongBook[q.id].removedTime = 0;
+        }
+        userStore.last_modified = now;
+        currentQuestions.splice(currentIndex, 1);
+        delete slashedSessionAnswers[q.id];
+
+        if (currentQuestions.length === 0) {
+          if (currentModuleKey) {
+            if (userStore.moduleProgress) userStore.moduleProgress[currentModuleKey] = 0;
+            if (userStore.reciteProgress) delete userStore.reciteProgress[currentModuleKey];
+          }
+          saveStore(true);
+          showToast('↩️ 已撤回！已斩列表已清空');
+          goHome();
+          return;
+        }
+
+        if (currentIndex >= currentQuestions.length) {
+          currentIndex = currentQuestions.length - 1;
+        }
+        saveWrongProgressForCurrent(true);
+        renderCurrentQuestion();
+        showToast(`↩️ 已撤回该题的已斩状态（剩余 ${currentQuestions.length} 题）`);
+        return;
+      }
+
       const wasInWrongBook = isQuestionInWrongBook(q.id);
       if (userStore.wrongBook[q.id]) {
         userStore.wrongBook[q.id].removedTime = now;
       } else if (currentMode === 'wrong') {
         userStore.wrongBook[q.id] = { count: 1, lastWrongTime: 0, removedTime: now };
       }
+
+      if (!userStore.slashedBook) userStore.slashedBook = {};
+      userStore.slashedBook[q.id] = { slashed: true, timestamp: now };
 
       // 若正在背/刷某一遍存档，也将本题记录到该遍的已斩列表
       if (currentSavedRoundId && Array.isArray(userStore.wrongRounds)) {
@@ -4571,6 +4943,7 @@
         const isAnswered = (currentMode === 'exam') ? !!examAnswers[q.id] :
                            (currentMode === 'wrong') ? !!wrongSessionAnswers[q.id] :
                            (currentMode === 'bookmark') ? !!bookmarkSessionAnswers[q.id] :
+                           (currentMode === 'slashed') ? !!slashedSessionAnswers[q.id] :
                            (currentMode === 'mixed') ? !!mixedSessionAnswers[q.id] :
                            !!userStore.history[q.id];
         if (!isAnswered) {
@@ -4600,7 +4973,7 @@
           finishMockExam();
         } else if (currentMode === 'exam_review') {
           switchView('viewExamResult');
-        } else if (currentMode === 'wrong' || currentMode === 'bookmark') {
+        } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
           openWrongRoundSummaryModal();
         } else if (currentMode === 'mixed') {
           openMixedRoundSummaryModal();
@@ -4662,7 +5035,7 @@
         const wrongList = [];
         const unansweredList = [];
 
-        const sessionMap = (currentMode === 'bookmark') ? bookmarkSessionAnswers : wrongSessionAnswers;
+        const sessionMap = (currentMode === 'bookmark') ? bookmarkSessionAnswers : (currentMode === 'slashed') ? slashedSessionAnswers : wrongSessionAnswers;
         currentQuestions.forEach(q => {
           const rec = sessionMap[q.id];
           if (rec) {
@@ -5189,6 +5562,9 @@
         } else if (currentMode === 'bookmark') {
           const h = bookmarkSessionAnswers[q.id];
           if (h) stateClass = h.isCorrect ? 'done-correct' : 'done-wrong';
+        } else if (currentMode === 'slashed') {
+          const h = slashedSessionAnswers[q.id];
+          if (h) stateClass = h.isCorrect ? 'done-correct' : 'done-wrong';
         } else if (currentMode === 'mixed') {
           const h = mixedSessionAnswers[q.id];
           if (h) stateClass = h.isCorrect ? 'done-correct' : 'done-wrong';
@@ -5236,6 +5612,7 @@
           wrongRounds: [],
           reciteProgress: {},
           bookmarks: {},
+          slashedBook: {},
           settings: {
             autoNext: false,
             autoNextEnabled: false,
@@ -5247,6 +5624,7 @@
         mixedSessionAnswers = {};
         wrongSessionAnswers = {};
         bookmarkSessionAnswers = {};
+        slashedSessionAnswers = {};
         currentSavedRoundId = null;
         saveStore();
         alert('🎉 已彻底清空所有做题数据！');
@@ -5616,7 +5994,7 @@
             targetCard.style.transform = 'translateX(0) rotate(0deg)';
             if (currentMode === 'exam') {
               finishMockExam();
-            } else if (currentMode === 'wrong' || currentMode === 'bookmark') {
+            } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
               openWrongRoundSummaryModal();
             } else if (currentMode === 'mixed') {
               openMixedRoundSummaryModal();
