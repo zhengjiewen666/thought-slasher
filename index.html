@@ -1124,6 +1124,30 @@
       transform: scale(0.96);
     }
 
+    .btn-slash-action {
+      background: #fef2f2;
+      border: 1.5px solid #fecaca;
+      color: #b91c1c;
+      padding: 9px 16px;
+      font-size: 13.5px;
+      font-weight: 700;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+
+    .btn-slash-action:hover {
+      background: #fee2e2;
+      border-color: #fca5a5;
+    }
+
+    .btn-slash-action:active {
+      transform: scale(0.96);
+    }
+
   
     /* 错题按遍数划分网格 */
     .wrong-cat-grid {
@@ -2072,8 +2096,11 @@
           <!-- 动态渲染选项 -->
         </div>
 
-        <!-- 答题操作栏 (“我不会”与“确认提交”) -->
+        <!-- 答题操作栏 (“我不会”、“斩掉此题”与“确认提交”) -->
         <div class="quiz-action-bar" id="quizActionBar">
+          <button class="btn-slash-action" id="btnSlashAction" onclick="slashCurrentWrongQuestion()" style="display:none;" title="已掌握，直接斩掉此题并移出错题本 (快捷键 X)">
+            ⚔️ 斩掉此题
+          </button>
           <button class="btn-dont-know" id="btnDontKnow" onclick="handleDontKnow()">
             🤷 我不会 (直接看解析)
           </button>
@@ -2121,8 +2148,8 @@
             <button class="btn-sm btn-secondary" id="btnRetryQuestion" onclick="retryCurrentQuestion()" style="font-size:12px; display:inline-flex; align-items:center; gap:4px; padding:6px 12px; background:#fff; border:1px solid var(--border); cursor:pointer;" title="清空本作答状态，重新随机打乱选项再做一次">
               🔄 重新作答 (打乱选项)
             </button>
-            <div class="wrong-tool-bar" id="wrongModeActionBar" style="display:none; margin:0;">
-              <button class="btn-sm btn-secondary" style="font-size:12px; color:#b91c1c; border-color:#fecaca; background:#fef2f2;" onclick="slashCurrentWrongQuestion()" title="已掌握此题，斩掉并移出错题本 (快捷键 X)">
+            <div class="wrong-tool-bar" id="wrongModeActionBar" style="display:none; margin:0; padding:0; border:none;">
+              <button class="btn-sm btn-secondary" id="btnSlashAnalysis" style="font-size:12px; color:#b91c1c; border-color:#fecaca; background:#fef2f2; display:inline-flex; align-items:center; gap:4px; padding:6px 12px; cursor:pointer;" onclick="slashCurrentWrongQuestion()" title="已掌握此题，斩掉并移出错题本 (快捷键 X)">
                 ⚔️ 斩掉此题 (移出错题本)
               </button>
             </div>
@@ -2374,6 +2401,33 @@
         btn.classList.remove('marked');
         btn.textContent = '☆ 标记';
         btn.title = '标记为重点/易混题，集中收录到首页入口 (快捷键 M)';
+      }
+    }
+
+    function updateSlashButtonsUI(q) {
+      const canSlash = !!(q && currentMode !== 'exam');
+      const inWrong = !!(q && (currentMode === 'wrong' || isQuestionInWrongBook(q.id)));
+
+      const btnSlashTop = document.getElementById('btnSlashTop');
+      if (btnSlashTop) {
+        btnSlashTop.style.display = canSlash ? 'inline-flex' : 'none';
+        btnSlashTop.textContent = inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题';
+      }
+
+      const btnSlashAction = document.getElementById('btnSlashAction');
+      if (btnSlashAction) {
+        btnSlashAction.style.display = (canSlash && currentMode !== 'exam_review') ? 'inline-flex' : 'none';
+        btnSlashAction.textContent = inWrong ? '⚔️ 斩掉错题' : '⚔️ 斩掉此题';
+      }
+
+      const wrongBar = document.getElementById('wrongModeActionBar');
+      if (wrongBar) {
+        wrongBar.style.display = canSlash ? 'flex' : 'none';
+      }
+
+      const btnSlashAnalysis = document.getElementById('btnSlashAnalysis');
+      if (btnSlashAnalysis) {
+        btnSlashAnalysis.textContent = inWrong ? '⚔️ 斩掉错题 (移出错题本)' : '⚔️ 斩掉此题 (直接下一题)';
       }
     }
 
@@ -2782,6 +2836,14 @@
     let currentQuestions = [];
     let currentIndex = 0;
     let currentMultiSelection = new Set();
+    let autoNextTimer = null;
+
+    function clearAutoNextTimer() {
+      if (autoNextTimer) {
+        clearTimeout(autoNextTimer);
+        autoNextTimer = null;
+      }
+    }
 
     // 模考专用状态
     let examAnswers = {}; // qId -> { userAns: 'A', isCorrect: true }
@@ -2810,6 +2872,7 @@
           return;
         }
       }
+      clearAutoNextTimer();
       if (currentMode === 'wrong' || currentMode === 'bookmark') {
         saveWrongProgressForCurrent(true);
       } else if (currentMode === 'mixed') {
@@ -3784,7 +3847,7 @@
     }
 
     function getCanonicalAnswer(q, sessionAns) {
-      if (!q || !sessionAns || sessionAns === '我不会') return sessionAns;
+      if (!q || !sessionAns || sessionAns === '我不会' || sessionAns === '已斩') return sessionAns;
       if (!q.options) return sessionAns;
       const res = [];
       sessionAns.split('').forEach(k => {
@@ -3821,6 +3884,7 @@
     function retryCurrentQuestion() {
       const q = currentQuestions[currentIndex];
       if (!q) return;
+      clearAutoNextTimer();
 
       if (currentMode === 'wrong') {
         delete wrongSessionAnswers[q.id];
@@ -3883,6 +3947,7 @@
     // 7. 题目渲染与交互
     // ==========================================
     function renderCurrentQuestion() {
+      clearAutoNextTimer();
       if (!currentQuestions || currentQuestions.length === 0) return;
       const q = currentQuestions[currentIndex];
       const total = currentQuestions.length;
@@ -3898,13 +3963,9 @@
         saveStore(false);
       }
 
-      // 同步更新顶部“☆ 标记 / ⭐ 已标记”按钮及“⚔️ 斩掉错题”快捷按钮
+      // 同步更新顶部“☆ 标记 / ⭐ 已标记”按钮及全部“⚔️ 斩掉”快捷按钮状态
       updateBookmarkBtnUI(q.id);
-      const btnSlashTop = document.getElementById('btnSlashTop');
-      if (btnSlashTop) {
-        const canSlash = (currentMode !== 'exam' && currentMode !== 'exam_review' && (currentMode === 'wrong' || isQuestionInWrongBook(q.id)));
-        btnSlashTop.style.display = canSlash ? 'inline-flex' : 'none';
-      }
+      updateSlashButtonsUI(q);
 
       // 更新顶部指示器
       document.getElementById('quizCurrentIndex').textContent = currentIndex + 1;
@@ -4185,7 +4246,9 @@
       // 答对自动下一题
       const autoNext = document.getElementById('autoNextToggle').checked;
       if (isCorrect && autoNext && currentMode !== 'wrong' && currentIndex < currentQuestions.length - 1) {
-        setTimeout(() => {
+        clearAutoNextTimer();
+        autoNextTimer = setTimeout(() => {
+          autoNextTimer = null;
           nextQuestion();
         }, 850);
       }
@@ -4234,7 +4297,9 @@
 
         const autoNext = document.getElementById('autoNextToggle').checked;
         if (isCorrect && autoNext && currentMode !== 'wrong' && currentIndex < currentQuestions.length - 1) {
-          setTimeout(() => {
+          clearAutoNextTimer();
+          autoNextTimer = setTimeout(() => {
+            autoNextTimer = null;
             nextQuestion();
           }, 1050);
         }
@@ -4256,7 +4321,7 @@
         if (!userStore.wrongBook[q.id]) {
           userStore.wrongBook[q.id] = { count: 1, lastWrongTime: Date.now() };
         } else {
-          userStore.wrongBook[q.id].count = (userStore.wrongBook[q.id].count || 1) + 1;
+          userStore.wrongBook[q.id].count = Number(userStore.wrongBook[q.id].count || 0) + 1;
           userStore.wrongBook[q.id].lastWrongTime = Date.now();
         }
       }
@@ -4315,7 +4380,7 @@
 
     function markAnsweredUI(q, userAns, isCorrect) {
       const correctSet = new Set(q.answer.split(''));
-      const userSet = new Set(userAns === '我不会' ? [] : userAns.split(''));
+      const userSet = new Set((userAns === '我不会' || userAns === '已斩') ? [] : userAns.split(''));
 
       q.options.forEach(opt => {
         const el = document.getElementById('opt_' + opt.key);
@@ -4327,7 +4392,7 @@
         } else if (!correctSet.has(opt.key) && userSet.has(opt.key)) {
           el.classList.add('state-wrong');
         } else if (correctSet.has(opt.key) && !userSet.has(opt.key)) {
-          el.classList.add((q.type === 'multiple' && userAns !== '我不会') ? 'state-missed' : 'state-correct');
+          el.classList.add((q.type === 'multiple' && userAns !== '我不会' && userAns !== '已斩') ? 'state-missed' : 'state-correct');
         }
       });
     }
@@ -4339,6 +4404,8 @@
       document.getElementById('analysisCorrectAns').textContent = `正确答案：${q.answer}`;
       if (userAns === '我不会') {
         document.getElementById('analysisUserAns').textContent = '你的选择：🤷 我不会 (已收入错题本 ✕)';
+      } else if (userAns === '已斩') {
+        document.getElementById('analysisUserAns').textContent = '你的选择：⚔️ 已斩掉此题 (已掌握 ✓)';
       } else {
         document.getElementById('analysisUserAns').textContent = `你的选择：${userAns} (${isCorrect ? '回答正确 ✓' : '回答错误 ✕'})`;
       }
@@ -4377,23 +4444,23 @@
         }
       }
 
-      // 在错题本、章节或混刷中只要该题仍在错题本里，均显示“⚔️ 斩掉此题”按钮
-      const wrongBar = document.getElementById('wrongModeActionBar');
-      if (wrongBar) {
-        const canSlash = (currentMode !== 'exam' && currentMode !== 'exam_review' && (currentMode === 'wrong' || isQuestionInWrongBook(q.id)));
-        wrongBar.style.display = canSlash ? 'flex' : 'none';
-      }
+      // 刷题、写完、背诵与模考复盘均保留“⚔️ 斩掉”操作按钮并同步文案
+      updateSlashButtonsUI(q);
     }
 
     function slashCurrentWrongQuestion() {
       const q = currentQuestions[currentIndex];
-      if (!q || currentMode === 'exam' || currentMode === 'exam_review') return;
+      if (!q || currentMode === 'exam') return;
+
+      clearAutoNextTimer();
+      currentMultiSelection.clear();
 
       const now = Date.now();
-      if (!userStore.wrongBook[q.id]) {
-        userStore.wrongBook[q.id] = { count: 1, lastWrongTime: 0, removedTime: now };
-      } else {
+      const wasInWrongBook = isQuestionInWrongBook(q.id);
+      if (userStore.wrongBook[q.id]) {
         userStore.wrongBook[q.id].removedTime = now;
+      } else if (currentMode === 'wrong') {
+        userStore.wrongBook[q.id] = { count: 1, lastWrongTime: 0, removedTime: now };
       }
 
       // 若正在背/刷某一遍存档，也将本题记录到该遍的已斩列表
@@ -4438,15 +4505,52 @@
         saveWrongProgressForCurrent(true);
         renderCurrentQuestion();
         showToast(`⚔️ 已斩掉此题！移出错题本（本组剩余 ${currentQuestions.length} 题）`);
-      } else {
+      } else if (currentMode === 'exam_review') {
         saveStore(true);
-        const btnSlashTop = document.getElementById('btnSlashTop');
-        const wrongBar = document.getElementById('wrongModeActionBar');
-        const wrongTag = document.getElementById('analysisWrongCountTag');
-        if (btnSlashTop) btnSlashTop.style.display = 'none';
-        if (wrongBar) wrongBar.style.display = 'none';
-        if (wrongTag) wrongTag.style.display = 'none';
-        showToast('⚔️ 已斩掉此题！已从错题本移出');
+        if (currentIndex < currentQuestions.length - 1) {
+          currentIndex++;
+          renderCurrentQuestion();
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！移出错题本，自动下一题' : '⚔️ 已斩掉此题！自动下一题');
+        } else {
+          const wrongTag = document.getElementById('analysisWrongCountTag');
+          if (wrongTag) wrongTag.style.display = 'none';
+          updateSlashButtonsUI(q);
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题');
+        }
+      } else {
+        // chapter / mixed / bookmark：若尚未作答直接斩掉，标记为已掌握
+        const hasModeAnswered = (currentMode === 'mixed') ? !!mixedSessionAnswers[q.id] :
+                                (currentMode === 'bookmark') ? !!bookmarkSessionAnswers[q.id] :
+                                !!userStore.history[q.id];
+
+        if (!hasModeAnswered) {
+          if (currentMode === 'mixed') {
+            mixedSessionAnswers[q.id] = { userAns: '已斩', isCorrect: true, shuffledOrder: q._shuffledKeys || null };
+            persistCurrentMixedSession(false);
+          } else if (currentMode === 'bookmark') {
+            bookmarkSessionAnswers[q.id] = { userAns: '已斩', isCorrect: true };
+          }
+          if (!userStore.history[q.id]) {
+            userStore.history[q.id] = {
+              answered: true,
+              userAns: '已斩',
+              canonicalUserAns: '已斩',
+              isCorrect: true,
+              timestamp: now,
+              shuffledOrder: q._shuffledKeys || null
+            };
+          }
+        }
+
+        saveStore(true);
+        if (currentIndex < currentQuestions.length - 1) {
+          currentIndex++;
+          renderCurrentQuestion();
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！移出错题本，自动下一题' : '⚔️ 已斩掉此题！标记已掌握，自动下一题');
+        } else {
+          renderCurrentQuestion();
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题');
+        }
       }
     }
 
@@ -4472,6 +4576,7 @@
     }
 
     function prevQuestion() {
+      clearAutoNextTimer();
       autoSubmitCurrentIfMulti();
       if (currentIndex > 0) {
         currentIndex--;
@@ -4480,6 +4585,7 @@
     }
 
     function nextQuestion() {
+      clearAutoNextTimer();
       autoSubmitCurrentIfMulti();
       if (currentIndex < currentQuestions.length - 1) {
         currentIndex++;
@@ -5166,7 +5272,7 @@
         toggleCurrentBookmark();
       } else if (key === 'X' && !isAnyModalOpen()) {
         const q = currentQuestions[currentIndex];
-        if (q && currentMode !== 'exam' && currentMode !== 'exam_review' && (currentMode === 'wrong' || isQuestionInWrongBook(q.id))) {
+        if (q && currentMode !== 'exam') {
           slashCurrentWrongQuestion();
         }
       } else if (e.code === 'Enter') {
