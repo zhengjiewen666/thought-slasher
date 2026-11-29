@@ -771,6 +771,55 @@
       gap: 4px;
     }
 
+    .wrong-history-box {
+      background: #fff1f2;
+      border: 1px solid #fecdd3;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+      color: #881337;
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .wrong-history-title {
+      font-size: 12px;
+      font-weight: 800;
+      color: #be123c;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .wrong-history-item {
+      font-size: 12px;
+      color: #9f1239;
+      line-height: 1.5;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .wrong-history-badge {
+      background: #ffe4e6;
+      color: #be123c;
+      border: 1px solid #fda4af;
+      border-radius: 5px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .opt-prev-wrong-tag {
+      color: #b91c1c;
+      background: #fee2e2;
+      border: 1px solid #fecaca;
+      padding: 1px 6px;
+      border-radius: 4px;
+      margin-left: 6px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+
     .analysis-block {
       display: flex;
       flex-direction: column;
@@ -2222,6 +2271,9 @@
             </div>
           </div>
 
+          <!-- 历史错选记录 (方便辨析自己以前常掉的坑) -->
+          <div class="wrong-history-box" id="analysisWrongHistoryBox" style="display:none;"></div>
+
           <div class="analysis-block">
             <div class="analysis-label point">🎯 核心考点：</div>
             <div class="analysis-text" id="analysisPointText">考点描述</div>
@@ -2654,7 +2706,25 @@
         }
       }
 
-      // 2. 深度合并错题本 (保留最大做错次数，考虑移出时间)
+      // 2. 深度合并错题本 (保留最大做错次数，考虑移出时间，并合并历史错选选项列表)
+      const mergeWrongChoices = (aList, bList) => {
+        const mergedMap = new Map();
+        [...(Array.isArray(aList) ? aList : []), ...(Array.isArray(bList) ? bList : [])].forEach(item => {
+          if (!item || !item.canonicalAns) return;
+          const k = `${item.timestamp || 0}_${item.canonicalAns}`;
+          if (!mergedMap.has(k)) {
+            mergedMap.set(k, {
+              canonicalAns: item.canonicalAns,
+              texts: Array.isArray(item.texts) ? [...item.texts] : [],
+              timestamp: item.timestamp || 0
+            });
+          }
+        });
+        return Array.from(mergedMap.values())
+          .sort((x, y) => (y.timestamp || 0) - (x.timestamp || 0))
+          .slice(0, 10);
+      };
+
       for (const [qId, lWrong] of Object.entries(local.wrongBook || {})) {
         const rWrong = merged.wrongBook[qId];
         if (!rWrong) {
@@ -2673,6 +2743,14 @@
           const latestRemovedTime = Math.max(lRemovedTime, rRemovedTime);
           const isRemoved = latestRemovedTime >= latestWrongTime;
           const mergedCount = Math.max(lCount, rCount);
+          const mergedChoices = mergeWrongChoices(lWrong.wrongChoices, rWrong.wrongChoices);
+          const newerWrongRec = (lWrongTime >= rWrongTime) ? lWrong : rWrong;
+          const prevChoicesLen = Array.isArray(rWrong.wrongChoices) ? rWrong.wrongChoices.length : 0;
+
+          if (mergedChoices.length > prevChoicesLen) {
+            hasChanges = true;
+            localHasNewer = true;
+          }
 
           if (isRemoved) {
             if (!rWrong.removedTime || rWrong.removedTime < latestRemovedTime) {
@@ -2682,7 +2760,10 @@
             merged.wrongBook[qId] = {
               count: mergedCount,
               lastWrongTime: latestWrongTime,
-              removedTime: latestRemovedTime
+              removedTime: latestRemovedTime,
+              lastWrongAns: newerWrongRec.lastWrongAns || rWrong.lastWrongAns || lWrong.lastWrongAns || '',
+              lastWrongTexts: newerWrongRec.lastWrongTexts || rWrong.lastWrongTexts || lWrong.lastWrongTexts || [],
+              wrongChoices: mergedChoices
             };
           } else {
             if (mergedCount !== rCount || latestWrongTime !== rWrongTime) {
@@ -2692,7 +2773,10 @@
             merged.wrongBook[qId] = {
               count: mergedCount,
               lastWrongTime: latestWrongTime,
-              removedTime: 0
+              removedTime: 0,
+              lastWrongAns: newerWrongRec.lastWrongAns || rWrong.lastWrongAns || lWrong.lastWrongAns || '',
+              lastWrongTexts: newerWrongRec.lastWrongTexts || rWrong.lastWrongTexts || lWrong.lastWrongTexts || [],
+              wrongChoices: mergedChoices
             };
           }
         }
@@ -4164,6 +4248,74 @@
       return res.sort().join('');
     }
 
+    function resolveOptionTextsForAnswer(q, ansStr, useCanonical = false) {
+      if (!q || !ansStr) return [];
+      if (ansStr === '我不会') return ['🤷 我不会'];
+      if (ansStr === '已斩') return ['⚔️ 已斩'];
+      const rawQ = getRawQuestion(q.id);
+      const opts = useCanonical ? (rawQ && rawQ.options) : (q.options || (rawQ && rawQ.options));
+      if (!Array.isArray(opts)) return [];
+      const texts = [];
+      ansStr.split('').forEach(k => {
+        const opt = opts.find(o => o.key === k);
+        if (opt && opt.text) texts.push(opt.text);
+      });
+      return texts;
+    }
+
+    function getWrongChoicesForQuestion(qId) {
+      const rec = userStore.wrongBook ? userStore.wrongBook[qId] : null;
+      const rawQ = getRawQuestion(qId);
+      const list = (rec && Array.isArray(rec.wrongChoices) && rec.wrongChoices.length > 0)
+        ? rec.wrongChoices.map(item => ({
+            canonicalAns: item.canonicalAns || '',
+            texts: (Array.isArray(item.texts) && item.texts.length > 0)
+              ? item.texts
+              : (rawQ ? resolveOptionTextsForAnswer(rawQ, item.canonicalAns || '', true) : []),
+            timestamp: item.timestamp || 0
+          })).filter(item => item.canonicalAns)
+        : [];
+
+      if (list.length > 0) return list;
+
+      if (rec && rec.lastWrongAns) {
+        return [{
+          canonicalAns: rec.lastWrongAns,
+          texts: (Array.isArray(rec.lastWrongTexts) && rec.lastWrongTexts.length > 0)
+            ? rec.lastWrongTexts
+            : (rawQ ? resolveOptionTextsForAnswer(rawQ, rec.lastWrongAns, true) : []),
+          timestamp: rec.lastWrongTime || 0
+        }];
+      }
+
+      const hist = userStore.history ? userStore.history[qId] : null;
+      if (hist && !hist.isCorrect && hist.userAns) {
+        const cAns = hist.canonicalUserAns || hist.userAns;
+        return [{
+          canonicalAns: cAns,
+          texts: rawQ ? resolveOptionTextsForAnswer(rawQ, cAns, true) : [],
+          timestamp: hist.timestamp || 0
+        }];
+      }
+      return [];
+    }
+
+    function getPreviouslyWrongCanonicalKeys(qId) {
+      const keys = new Set();
+      const rawQ = getRawQuestion(qId);
+      if (!rawQ) return keys;
+      const ansSet = new Set((rawQ.answer || '').split(''));
+      const historyChoices = getWrongChoicesForQuestion(qId);
+      historyChoices.forEach(item => {
+        const cAns = item.canonicalAns || '';
+        if (!cAns || cAns === '我不会' || cAns === '已斩') return;
+        cAns.split('').forEach(k => {
+          if (!ansSet.has(k)) keys.add(k);
+        });
+      });
+      return keys;
+    }
+
     function handleShuffleToggleChange() {
       const checkbox = document.getElementById('shuffleOptionsToggle');
       const enabled = !!(checkbox && checkbox.checked);
@@ -4342,14 +4494,18 @@
       currentMultiSelection.clear();
 
       const inRecite = (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed'));
+      const prevWrongKeys = inRecite ? getPreviouslyWrongCanonicalKeys(q.id) : new Set();
 
       optionsContainer.innerHTML = q.options.map(opt => {
         const isCorrectOpt = q.answer.includes(opt.key);
+        const optOrigKey = opt.origKey || opt.key;
         let extraClass = '';
         let extraTag = '';
         if (inRecite && isCorrectOpt) {
           extraClass = 'correct';
           extraTag = '<strong style="color:#059669; margin-left:6px; font-size:12px;">✓ 正确答案</strong>';
+        } else if (inRecite && !isCorrectOpt && prevWrongKeys.has(optOrigKey)) {
+          extraTag = '<span class="opt-prev-wrong-tag">✕ 曾误选</span>';
         }
         return `
           <div class="option-item ${extraClass}" id="opt_${opt.key}" onclick="handleOptionClick('${opt.key}')">
@@ -4648,29 +4804,50 @@
     }
 
     function recordAnswerResult(q, userAns, isCorrect) {
+      const now = Date.now();
+      const canonicalAns = getCanonicalAnswer(q, userAns);
       userStore.history[q.id] = {
         answered: true,
         userAns: userAns,
-        canonicalUserAns: getCanonicalAnswer(q, userAns),
+        canonicalUserAns: canonicalAns,
         isCorrect: isCorrect,
-        timestamp: Date.now(),
+        timestamp: now,
         shuffledOrder: q._shuffledKeys || null
       };
 
       if (!isCorrect) {
-        // 错题累加次数
+        const selectedTexts = resolveOptionTextsForAnswer(q, userAns, false);
+        const choiceEntry = {
+          canonicalAns: canonicalAns,
+          texts: selectedTexts,
+          timestamp: now
+        };
+        // 错题累加次数并记录具体选错了哪个选项（按文本+原字母，兼容随机打乱）
         if (!userStore.wrongBook[q.id]) {
-          userStore.wrongBook[q.id] = { count: 1, lastWrongTime: Date.now() };
+          userStore.wrongBook[q.id] = {
+            count: 1,
+            lastWrongTime: now,
+            lastWrongAns: canonicalAns,
+            lastWrongTexts: selectedTexts,
+            wrongChoices: [choiceEntry]
+          };
         } else {
           userStore.wrongBook[q.id].count = Number(userStore.wrongBook[q.id].count || 0) + 1;
-          userStore.wrongBook[q.id].lastWrongTime = Date.now();
+          userStore.wrongBook[q.id].lastWrongTime = now;
+          userStore.wrongBook[q.id].lastWrongAns = canonicalAns;
+          userStore.wrongBook[q.id].lastWrongTexts = selectedTexts;
+          if (!Array.isArray(userStore.wrongBook[q.id].wrongChoices)) {
+            userStore.wrongBook[q.id].wrongChoices = [];
+          }
+          userStore.wrongBook[q.id].wrongChoices.unshift(choiceEntry);
+          userStore.wrongBook[q.id].wrongChoices = userStore.wrongBook[q.id].wrongChoices.slice(0, 10);
         }
         if (userStore.slashedBook && userStore.slashedBook[q.id]?.slashed) {
-          userStore.slashedBook[q.id] = { slashed: false, timestamp: Date.now() };
+          userStore.slashedBook[q.id] = { slashed: false, timestamp: now };
         }
       }
 
-      userStore.last_modified = Date.now();
+      userStore.last_modified = now;
       saveStore();
     }
 
@@ -4761,6 +4938,56 @@
         wrongTag.textContent = `⚠️ 本题已累计做错 ${wrongRecord.count} 次`;
       } else {
         wrongTag.style.display = 'none';
+      }
+
+      // 渲染历史上每次做错具体选了什么选项，帮助区分易混坑点
+      const wrongHistBox = document.getElementById('analysisWrongHistoryBox');
+      if (wrongHistBox) {
+        const wrongChoices = getWrongChoicesForQuestion(q.id);
+        const rawQ = getRawQuestion(q.id) || q;
+        if (wrongChoices.length > 0) {
+          wrongHistBox.style.display = 'flex';
+          const ansSet = new Set((rawQ.answer || '').split(''));
+          const itemsHtml = wrongChoices.slice(0, 4).map((rec, idx) => {
+            const timeLabel = rec.timestamp > 0 ? formatShortDateTime(rec.timestamp) : '此前记录';
+            const seqLabel = idx === 0 ? `最近错选 (${timeLabel})` : `第${idx + 1}近错选 (${timeLabel})`;
+            let detailHtml = '';
+            if (rec.canonicalAns === '我不会') {
+              detailHtml = '<span>点了「🤷 我不会」</span>';
+            } else if (rawQ.type === 'multiple') {
+              const pickedSet = new Set(rec.canonicalAns.split(''));
+              const extraTexts = [];
+              const missedTexts = [];
+              (rawQ.options || []).forEach(o => {
+                if (pickedSet.has(o.key) && !ansSet.has(o.key)) extraTexts.push(o.text);
+                if (!pickedSet.has(o.key) && ansSet.has(o.key)) missedTexts.push(o.text);
+              });
+              const chosenTextStr = (rec.texts && rec.texts.length > 0) ? rec.texts.join(' / ') : rec.canonicalAns;
+              const diffParts = [];
+              if (extraTexts.length > 0) diffParts.push(`<strong style="color:#b91c1c;">多选误区：【${escapeSlashedHtml(extraTexts.join(' / '))}】</strong>`);
+              if (missedTexts.length > 0) diffParts.push(`<strong style="color:#b45309;">当时漏选：【${escapeSlashedHtml(missedTexts.join(' / '))}】</strong>`);
+              detailHtml = `<span>当时选了【${escapeSlashedHtml(chosenTextStr)}】${diffParts.length ? ' · ' + diffParts.join('，') : ''}</span>`;
+            } else {
+              const chosenTextStr = (rec.texts && rec.texts.length > 0) ? rec.texts.join(' / ') : rec.canonicalAns;
+              const curOpt = (q.options || []).find(o => (o.origKey || o.key) === rec.canonicalAns);
+              const curKeyHint = curOpt ? `（本题当前排在 ${curOpt.key} 项）` : '';
+              detailHtml = `<span>误选了 <strong style="color:#b91c1c;">【${escapeSlashedHtml(chosenTextStr)}】</strong>${curKeyHint}</span>`;
+            }
+            return `
+              <div class="wrong-history-item">
+                <span class="wrong-history-badge">${seqLabel}</span>
+                ${detailHtml}
+              </div>
+            `;
+          }).join('');
+          wrongHistBox.innerHTML = `
+            <div class="wrong-history-title">📌 历史错选记录（辨析防再踩坑）：</div>
+            ${itemsHtml}
+          `;
+        } else {
+          wrongHistBox.style.display = 'none';
+          wrongHistBox.innerHTML = '';
+        }
       }
 
       document.getElementById('analysisPointText').textContent = q.analysis.point || q.chapter_title;
