@@ -2634,6 +2634,9 @@
           if (userStore.settings && userStore.settings.wrongStudyMode) {
             currentWrongStudyMode = userStore.settings.wrongStudyMode;
           }
+          if (typeof backfillLegacyWrongChoices === 'function') {
+            backfillLegacyWrongChoices();
+          }
         }
       } catch (e) {}
     }
@@ -2752,11 +2755,14 @@
           const mergedCount = Math.max(lCount, rCount);
           const mergedChoices = mergeWrongChoices(lWrong.wrongChoices, rWrong.wrongChoices);
           const newerWrongRec = (lWrongTime >= rWrongTime) ? lWrong : rWrong;
-          const prevChoicesLen = Array.isArray(rWrong.wrongChoices) ? rWrong.wrongChoices.length : 0;
+          const prevRemoteLen = Array.isArray(rWrong.wrongChoices) ? rWrong.wrongChoices.length : 0;
+          const prevLocalLen = Array.isArray(lWrong.wrongChoices) ? lWrong.wrongChoices.length : 0;
 
-          if (mergedChoices.length > prevChoicesLen) {
+          if (mergedChoices.length > prevRemoteLen) {
             hasChanges = true;
             localHasNewer = true;
+          } else if (mergedChoices.length > prevLocalLen) {
+            hasChanges = true;
           }
 
           if (isRemoved) {
@@ -2962,6 +2968,7 @@
         const { merged, hasChanges, localHasNewer } = smartMergeStores(userStore, cloudData);
 
         userStore = merged;
+        const didBackfill = backfillLegacyWrongChoices();
         saveStore(false); // 保存合并后数据，不触发二次同步
         updateHomeStats();
         renderChapterList();
@@ -2969,7 +2976,7 @@
         const localAnsNum = Object.keys(userStore.history || {}).length;
         const cloudAnsNum = Object.keys(cloudData.history || {}).length;
 
-        if (localHasNewer || hasChanges || localAnsNum > cloudAnsNum) {
+        if (localHasNewer || hasChanges || didBackfill || localAnsNum > cloudAnsNum) {
           userStore.last_modified = Date.now();
           await pushCloudData(userStore);
         }
@@ -3912,6 +3919,7 @@
       if (!userStore.moduleProgress) userStore.moduleProgress = {};
 
       // 清空前先将本轮中做错的题目自动存入每遍错题存档，避免重刷丢失当轮错题记录
+      backfillLegacyWrongChoices();
       const prevSess = userStore.mixedSessions[key];
       if (prevSess && prevSess.answers) {
         const prevWrongIds = Object.keys(prevSess.answers).filter(qId => prevSess.answers[qId] && !prevSess.answers[qId].isCorrect);
@@ -4357,6 +4365,77 @@
         });
       });
       return keys;
+    }
+
+    function backfillLegacyWrongChoices() {
+      if (!userStore || !userStore.wrongBook || typeof ALL_QUESTIONS === 'undefined') return false;
+      let updated = false;
+      const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+      for (const [qId, wbRec] of Object.entries(userStore.wrongBook)) {
+        if (!wbRec) continue;
+        const rawQ = getRawQuestion(qId);
+        if (!rawQ) continue;
+        if (!Array.isArray(wbRec.wrongChoices)) wbRec.wrongChoices = [];
+
+        const appendIfNew = (cAns, texts, ts) => {
+          if (!cAns || cAns === '已斩') return;
+          const tVal = ts || 0;
+          const alreadySame = wbRec.wrongChoices.some(x =>
+            x && x.canonicalAns === cAns && (
+              (tVal > 0 && Math.abs((x.timestamp || 0) - tVal) <= 2000) ||
+              (tVal === 0 && (x.timestamp || 0) === 0)
+            )
+          );
+          if (alreadySame) return;
+          const resolvedTexts = (Array.isArray(texts) && texts.length > 0)
+            ? texts
+            : resolveOptionTextsForAnswer(rawQ, cAns, true);
+          wbRec.wrongChoices.push({ canonicalAns: cAns, texts: resolvedTexts, timestamp: tVal });
+          updated = true;
+        };
+
+        if (wbRec.lastWrongAns) {
+          appendIfNew(wbRec.lastWrongAns, wbRec.lastWrongTexts, wbRec.lastWrongTime || 0);
+        }
+
+        const hist = userStore.history ? userStore.history[qId] : null;
+        if (hist && !hist.isCorrect && hist.userAns) {
+          appendIfNew(hist.canonicalUserAns || hist.userAns, null, hist.timestamp || 0);
+        }
+
+        if (userStore.mixedSessions) {
+          ['mixed_random', 'mixed_order'].forEach(sk => {
+            const sess = userStore.mixedSessions[sk];
+            const ansRec = sess && sess.answers ? sess.answers[qId] : null;
+            if (!ansRec || ansRec.isCorrect || !ansRec.userAns) return;
+            let cAns = ansRec.userAns;
+            if (cAns !== '我不会' && cAns !== '已斩' && cAns !== '未作答' && Array.isArray(ansRec.shuffledOrder)) {
+              const mapped = [];
+              cAns.split('').forEach(k => {
+                const pos = letters.indexOf(k);
+                mapped.push((pos >= 0 && ansRec.shuffledOrder[pos]) ? ansRec.shuffledOrder[pos] : k);
+              });
+              cAns = mapped.sort().join('');
+            }
+            const hasAnsAlready = wbRec.wrongChoices.some(x => x && x.canonicalAns === cAns);
+            if (!hasAnsAlready) {
+              appendIfNew(cAns, null, sess.updatedAt || 0);
+            }
+          });
+        }
+
+        if (wbRec.wrongChoices.length > 0) {
+          wbRec.wrongChoices.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          const latest = wbRec.wrongChoices[0];
+          if (!wbRec.lastWrongAns) {
+            wbRec.lastWrongAns = latest.canonicalAns;
+            wbRec.lastWrongTexts = latest.texts;
+            updated = true;
+          }
+        }
+      }
+      return updated;
     }
 
     function handleShuffleToggleChange() {
@@ -4850,6 +4929,28 @@
       const now = Date.now();
       const canonicalAns = getCanonicalAnswer(q, userAns);
       const prevHist = userStore.history ? userStore.history[q.id] : null;
+      const rawQ = getRawQuestion(q.id) || q;
+
+      // 在覆盖 history 之前，若原先记录是错选且该题在错题本中，先把旧错选迁入 wrongChoices（即使本次答对也不丢失！）
+      if (prevHist && !prevHist.isCorrect && prevHist.userAns && userStore.wrongBook[q.id]) {
+        const wbRec = userStore.wrongBook[q.id];
+        if (!Array.isArray(wbRec.wrongChoices)) wbRec.wrongChoices = [];
+        const prevCanonical = prevHist.canonicalUserAns || prevHist.userAns;
+        const prevTs = prevHist.timestamp || 0;
+        const alreadyHasPrev = wbRec.wrongChoices.some(x => x.canonicalAns === prevCanonical && (x.timestamp || 0) === prevTs);
+        if (!alreadyHasPrev) {
+          wbRec.wrongChoices.push({
+            canonicalAns: prevCanonical,
+            texts: resolveOptionTextsForAnswer(rawQ, prevCanonical, true),
+            timestamp: prevTs
+          });
+          wbRec.wrongChoices.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          if (!wbRec.lastWrongAns && wbRec.wrongChoices.length > 0) {
+            wbRec.lastWrongAns = wbRec.wrongChoices[0].canonicalAns;
+            wbRec.lastWrongTexts = wbRec.wrongChoices[0].texts;
+          }
+        }
+      }
 
       userStore.history[q.id] = {
         answered: true,
@@ -4861,14 +4962,13 @@
       };
 
       if (!isCorrect) {
-        const rawQ = getRawQuestion(q.id) || q;
         const selectedTexts = resolveOptionTextsForAnswer(q, userAns, false);
         const choiceEntry = {
           canonicalAns: canonicalAns,
           texts: selectedTexts,
           timestamp: now
         };
-        // 错题累加次数并完整保留之前所有错选选项（兼容旧 history 迁移，不丢历史记录）
+        // 错题累加次数并完整保留之前所有错选选项
         if (!userStore.wrongBook[q.id]) {
           userStore.wrongBook[q.id] = {
             count: 1,
@@ -4888,19 +4988,6 @@
         }
 
         const list = userStore.wrongBook[q.id].wrongChoices;
-        if (prevHist && !prevHist.isCorrect && prevHist.userAns) {
-          const prevCanonical = prevHist.canonicalUserAns || prevHist.userAns;
-          const prevTs = prevHist.timestamp || 0;
-          const alreadyHasPrev = list.some(x => x.canonicalAns === prevCanonical && (x.timestamp || 0) === prevTs);
-          if (!alreadyHasPrev) {
-            list.push({
-              canonicalAns: prevCanonical,
-              texts: resolveOptionTextsForAnswer(rawQ, prevCanonical, true),
-              timestamp: prevTs
-            });
-          }
-        }
-
         list.unshift(choiceEntry);
         list.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
         if (userStore.slashedBook && userStore.slashedBook[q.id]?.slashed) {
@@ -5049,6 +5136,12 @@
           wrongHistBox.innerHTML = `
             <div class="wrong-history-title">📌 全部历史错选记录（共 ${wrongChoices.length} 次 · 按最新在前）：</div>
             <div class="wrong-history-list">${itemsHtml}</div>
+          `;
+        } else if (isQuestionInWrongBook(q.id)) {
+          wrongHistBox.style.display = 'flex';
+          wrongHistBox.innerHTML = `
+            <div class="wrong-history-title">📌 历史错选记录：</div>
+            <div class="wrong-history-item" style="color:#9f1239;">早先旧版本尚未记录具体误选了哪个选项；此后只要做错本题，选过的选项都会永久保留在这里方便对比分辨。</div>
           `;
         } else {
           wrongHistBox.style.display = 'none';
