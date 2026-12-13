@@ -2886,6 +2886,7 @@
         reciteProgress: {},
         bookmarks: {},
         slashedBook: {},
+        resetAt: 0,
         last_modified: 0
       };
     }
@@ -2901,6 +2902,7 @@
       if (!s.reciteProgress || typeof s.reciteProgress !== 'object') s.reciteProgress = {};
       if (!s.bookmarks || typeof s.bookmarks !== 'object') s.bookmarks = {};
       if (!s.slashedBook || typeof s.slashedBook !== 'object') s.slashedBook = {};
+      if (typeof s.resetAt !== 'number') s.resetAt = 0;
       if (typeof s.last_modified !== 'number') s.last_modified = 0;
       return s;
     }
@@ -3245,6 +3247,25 @@
     function mergeSubjectSlice(localSlice = {}, remoteSlice = {}) {
       const local = ensureSubjectStoreShape({ ...localSlice });
       const remote = ensureSubjectStoreShape({ ...remoteSlice });
+      const lReset = local.resetAt || 0;
+      const rReset = remote.resetAt || 0;
+
+      // 若某端执行了比另一端更新的重置清空操作，直接以重置端为准，避免合并回旧数据
+      if (rReset > lReset && rReset > (local.last_modified || 0)) {
+        return {
+          merged: ensureSubjectStoreShape(JSON.parse(JSON.stringify(remote))),
+          hasChanges: true,
+          localHasNewer: false
+        };
+      }
+      if (lReset > rReset && lReset > (remote.last_modified || 0)) {
+        return {
+          merged: ensureSubjectStoreShape(JSON.parse(JSON.stringify(local))),
+          hasChanges: true,
+          localHasNewer: true
+        };
+      }
+
       let hasChanges = false;
       let localHasNewer = false;
 
@@ -3258,6 +3279,7 @@
         reciteProgress: { ...(remote.reciteProgress || {}) },
         bookmarks: { ...(remote.bookmarks || {}) },
         slashedBook: { ...(remote.slashedBook || {}) },
+        resetAt: Math.max(lReset, rReset),
         last_modified: Math.max(local.last_modified || 0, remote.last_modified || 0)
       };
 
@@ -7042,27 +7064,33 @@
     // ==========================================
     // 11. 数据清空与重置管理
     // ==========================================
-    function openResetModal() {
+    async function openResetModal() {
       const subName = SUBJECTS[activeSubject] ? SUBJECTS[activeSubject].name : activeSubject;
       const choice = confirm(`💡 数据管理选项（当前学科：${subName}）：\n\n点击【确定】清空【${subName}】的所有做题历史、错题本与模考战绩（不影响另一学科）；\n点击【取消】返回。`);
       if (choice) {
+        const now = Date.now();
         const empty = createEmptySubjectStore();
-        empty.last_modified = Date.now();
+        empty.resetAt = now;
+        empty.last_modified = now;
         if (activeSubject === 'ds') {
           rootStore.subjects.ds = empty;
         } else {
           Object.assign(rootStore, empty);
         }
+        rootStore.last_modified = now;
         bindActiveStore();
         mixedSessionAnswers = {};
         wrongSessionAnswers = {};
         bookmarkSessionAnswers = {};
         slashedSessionAnswers = {};
         currentSavedRoundId = null;
-        saveStore();
-        alert(`🎉 已彻底清空【${subName}】的所有做题数据！`);
+        saveStore(false);
         updateHomeStats();
         renderChapterList();
+        alert(`🎉 已彻底清空【${subName}】的所有做题数据！`);
+        setSyncUI('syncing', '同步中...');
+        const ok = await pushCloudData(rootStore);
+        setSyncUI(ok ? 'synced' : 'offline', ok ? '已同步' : '本地模式');
       }
     }
 
