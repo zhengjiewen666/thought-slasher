@@ -661,6 +661,17 @@
       margin-left: auto;
     }
 
+    /* 背题模式正确答案高亮 */
+    .option-item.correct {
+      background: var(--success-light) !important;
+      border-color: var(--success) !important;
+    }
+    .option-item.correct .option-key {
+      background: var(--success) !important;
+      border-color: var(--success) !important;
+      color: white !important;
+    }
+
     .option-item.state-wrong {
       background: var(--wrong-light) !important;
       border-color: var(--wrong) !important;
@@ -1205,6 +1216,28 @@
     }
 
     .btn-slash-action:active {
+      transform: scale(0.96);
+    }
+
+    .btn-recite-action {
+      background: #ecfdf5;
+      border: 1.5px solid #6ee7b7;
+      color: #047857;
+      padding: 9px 16px;
+      font-size: 13.5px;
+      font-weight: 700;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+    .btn-recite-action:hover {
+      background: #d1fae5;
+      border-color: #34d399;
+    }
+    .btn-recite-action:active {
       transform: scale(0.96);
     }
 
@@ -2628,10 +2661,13 @@
           <!-- 动态渲染选项 -->
         </div>
 
-        <!-- 答题操作栏 (“我不会”、“斩掉此题”与“确认提交”) -->
+        <!-- 答题操作栏 (“我不会”、“背题”、“斩掉此题”与“确认提交”) -->
         <div class="quiz-action-bar" id="quizActionBar">
           <button class="btn-slash-action" id="btnSlashAction" onclick="slashCurrentWrongQuestion()" style="display:none;" title="已掌握，直接斩掉此题并移出错题本 (快捷键 X)">
             ⚔️ 斩掉此题
+          </button>
+          <button class="btn-recite-action" id="btnReciteAction" onclick="toggleQuizReciteMode()" style="display:none;" title="不计入已刷或错题本，直接展示答案与深度解析背诵 (快捷键 R)">
+            📖 背题 (看答案解析)
           </button>
           <button class="btn-dont-know" id="btnDontKnow" onclick="handleDontKnow()">
             🤷 我不会 (直接看解析)
@@ -2680,6 +2716,9 @@
 
           <!-- 底部重做与错题本操作栏 -->
           <div class="analysis-action-bar" id="analysisActionBar" style="margin-top:14px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button class="btn-sm btn-secondary" id="btnPracticeFromRecite" onclick="toggleQuizReciteMode()" style="font-size:12px; display:none; align-items:center; gap:4px; padding:6px 12px; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; cursor:pointer;" title="隐藏答案与解析，立即闭卷自测本题 (快捷键 R)">
+              ✍️ 隐藏答案闭卷自测
+            </button>
             <button class="btn-sm btn-secondary" id="btnRetryQuestion" onclick="retryCurrentQuestion()" style="font-size:12px; display:inline-flex; align-items:center; gap:4px; padding:6px 12px; background:#fff; border:1px solid var(--border); cursor:pointer;" title="清空本作答状态，重新随机打乱选项再做一次">
               🔄 重新作答 (打乱选项)
             </button>
@@ -2703,6 +2742,7 @@
         <span>⌨️ 键盘快捷盲操：</span>
         <span><span class="kbd">A</span> / <span class="kbd">B</span> / <span class="kbd">C</span> / <span class="kbd">D</span> 选选项</span>
         <span><span class="kbd">W</span> 我不会</span>
+        <span><span class="kbd">R</span> 背题/做题切换</span>
         <span><span class="kbd">M</span> 标记题目</span>
         <span><span class="kbd">X</span> 斩掉错题</span>
         <span><span class="kbd">Enter</span> 提交多选 / 下一题</span>
@@ -3033,9 +3073,12 @@
     let currentWrongStudyMode = 'recite'; // 错题模块当前学习模式：'recite' (直接看答案背诵) | 'practice' (闭卷重练)
     let isReciteMode = false; // 当前正在进行的刷题会话是否处于“背诵模式”
 
+    function isReciteSupportedMode(mode = currentMode) {
+      return mode !== 'exam' && mode !== 'exam_review';
+    }
+
     function setWrongStudyMode(mode) {
       currentWrongStudyMode = mode;
-      isReciteMode = (mode === 'recite');
       if (userStore.settings) userStore.settings.wrongStudyMode = mode;
       saveStore(false);
 
@@ -3073,11 +3116,18 @@
     }
 
     function toggleQuizReciteMode() {
+      if (!isReciteSupportedMode(currentMode)) return;
+      clearAutoNextTimer();
+      currentMultiSelection.clear();
       isReciteMode = !isReciteMode;
-      currentWrongStudyMode = isReciteMode ? 'recite' : 'practice';
-      if (userStore.settings) userStore.settings.wrongStudyMode = currentWrongStudyMode;
-      saveStore(false);
       updateQuizModeToggleBtn();
+
+      // 仅错题/标记/已斩模块同步错题学习模式偏好，避免影响普通刷题或首页错题本设置
+      if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
+        currentWrongStudyMode = isReciteMode ? 'recite' : 'practice';
+        if (userStore.settings) userStore.settings.wrongStudyMode = currentWrongStudyMode;
+        saveStore(false);
+      }
 
       // 更新顶部模式标题与错题/标记记忆 Key
       if (currentMode === 'wrong') {
@@ -3100,9 +3150,11 @@
         currentWrongCategoryTitle = isReciteMode ? '⚔️ 已斩题目 · 背诵模式' : '⚔️ 已斩题目 · 重刷模式';
         document.getElementById('quizModeLabel').textContent = currentWrongCategoryTitle;
         saveWrongProgressForCurrent(false);
+      } else if (currentMode === 'unanswered' || currentMode === 'full_recite') {
+        saveWrongProgressForCurrent(false);
       }
 
-      showToast(isReciteMode ? '已切换为：📖 背题模式 (答案与解析全显)' : '已切换为：✍️ 做题模式 (隐藏答案闭卷自测)');
+      showToast(isReciteMode ? '已切换为：📖 背题模式 (答案与解析全显，不计已刷/错题)' : '已切换为：✍️ 做题模式 (隐藏答案闭卷自测)');
       renderCurrentQuestion();
     }
 
@@ -3696,7 +3748,7 @@
         }
       }
       clearAutoNextTimer();
-      if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
+      if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed' || currentMode === 'unanswered' || currentMode === 'full_recite' || (currentModuleKey && currentModuleKey.endsWith('_recite'))) {
         saveWrongProgressForCurrent(true);
       } else if (currentMode === 'mixed') {
         persistCurrentMixedSession(true);
@@ -4160,6 +4212,9 @@
         const pct = total > 0 ? Math.round((answered / total) * 100) : 0;
         const savedIdx = userStore.moduleProgress ? userStore.moduleProgress['cat_' + cat.key] : 0;
         const resumeHint = (savedIdx > 0 && savedIdx < total) ? ` · 续第 ${savedIdx + 1} 题` : '';
+        const reciteKey = 'cat_' + cat.key + '_recite';
+        const reciteIdx = (userStore.reciteProgress?.[reciteKey]?.index ?? userStore.moduleProgress?.[reciteKey]) || 0;
+        const reciteLabel = (reciteIdx > 0 && reciteIdx < total) ? `📖 续背 #${reciteIdx + 1}` : '📖 背题';
 
         return `
           <div class="ds-category-card" onclick="startCategoryQuiz('${cat.key}')">
@@ -4175,7 +4230,8 @@
                   <div class="chapter-progress-fill" style="width:${pct}%;"></div>
                 </div>
               </div>
-              <div style="display:flex; gap:4px; align-items:center;">
+              <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+                <button class="btn-recite-ch" onclick="event.stopPropagation(); startCategoryQuiz('${cat.key}', null, true)" title="直接看答案与解析背诵本类题目（不计已刷/错题）">${reciteLabel}</button>
                 ${wrong > 0 ? `
                   <button class="btn-recite-ch" onclick="event.stopPropagation(); startCategoryWrongQuiz('${cat.key}', 'recite')" title="背诵本类错题">📖 背错 (${wrong})</button>
                   <button class="btn-wrong-ch" style="margin-top:0;" onclick="event.stopPropagation(); startCategoryWrongQuiz('${cat.key}', 'practice')" title="重练本类错题">✍️ 练错 (${wrong})</button>
@@ -4213,7 +4269,7 @@
       renderChapterList();
     }
 
-    function startCategoryQuiz(catKey, targetQId = null) {
+    function startCategoryQuiz(catKey, targetQId = null, startInRecite = false) {
       const cat = DS_CATEGORIES.find(c => c.key === catKey);
       const rawList = ALL_QUESTIONS.filter(q => q.category === catKey);
       if (rawList.length === 0) {
@@ -4221,17 +4277,23 @@
         return;
       }
       currentMode = 'category';
-      isReciteMode = false;
-      currentModuleKey = 'cat_' + catKey;
+      isReciteMode = !!startInRecite;
+      const baseKey = 'cat_' + catKey;
+      currentModuleKey = isReciteMode ? (baseKey + '_recite') : baseKey;
       currentWrongCategoryTitle = `${cat ? cat.icon : '📂'} ${cat ? cat.label : catKey}专项`;
       currentQuestions = rawList.map(rawQ => {
-        const h = userStore.history[rawQ.id];
+        const h = (!isReciteMode && userStore.history[rawQ.id]) ? userStore.history[rawQ.id] : null;
         if (h) return createSessionQuestion(rawQ, h.shuffledOrder || null, false);
         return createSessionQuestion(rawQ, null, isShuffleOptionsEnabled());
       });
       if (targetQId) {
         const idx = currentQuestions.findIndex(q => q.id === targetQId);
         currentIndex = idx !== -1 ? idx : 0;
+      } else if (isReciteMode) {
+        currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
+        if (currentIndex > 0) {
+          showToast(`已恢复【${cat ? cat.label : catKey}】上次背题位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+        }
       } else {
         const saved = userStore.moduleProgress ? userStore.moduleProgress[currentModuleKey] : 0;
         if (saved > 0 && saved < currentQuestions.length) {
@@ -4281,7 +4343,7 @@
         configs.push({ order: 'choice_random', icon: '🎯', freshLabel: '仅刷选择题 (不含判断)', continueLabel: '继续纯选择刷', btnClass: 'btn-secondary' });
       }
 
-      container.innerHTML = configs.map(cfg => {
+      const rowsHtml = configs.map(cfg => {
         const pool = getMixedPool(cfg.order);
         const total = pool.length;
         const key = 'mixed_' + cfg.order;
@@ -4314,6 +4376,25 @@
           </div>
         `;
       }).join('');
+
+      const unansweredCount = ALL_QUESTIONS.filter(q => !userStore.history[q.id]).length;
+      const unansIdx = (userStore.reciteProgress?.['unanswered_recite']?.index ?? userStore.moduleProgress?.['unanswered_recite']) || 0;
+      const unansHint = (unansweredCount > 0 && unansIdx > 0 && unansIdx < unansweredCount) ? ` · 续#${unansIdx + 1}` : '';
+      const fullIdx = (userStore.reciteProgress?.['full_bank_recite']?.index ?? userStore.moduleProgress?.['full_bank_recite']) || 0;
+      const fullHint = (ALL_QUESTIONS.length > 0 && fullIdx > 0 && fullIdx < ALL_QUESTIONS.length) ? ` · 续#${fullIdx + 1}` : '';
+
+      container.innerHTML = rowsHtml + `
+        <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+          ${unansweredCount > 0 ? `
+            <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 12px; color:#047857; border-color:#6ee7b7; background:#ecfdf5;" onclick="startUnansweredReciteQuiz()" title="直接看答案与深度解析背诵所有还没做过的题目（不计已刷/错题）">
+              📖 背未做题 (${unansweredCount} 题${unansHint})
+            </button>
+          ` : ''}
+          <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 12px; color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff;" onclick="startFullReciteQuiz()" title="按章节顺序直接背诵全库所有题目的答案与解析">
+            📖 全库背题 (${ALL_QUESTIONS.length} 题${fullHint})
+          </button>
+        </div>
+      `;
     }
 
     function reciteMixedSessionWrongs(order = 'random') {
@@ -4373,6 +4454,9 @@
         const pct = total > 0 ? Math.round((answeredInCh / total) * 100) : 0;
         const progKey = useFilter ? `chapter_${ch.index}_${dsChapterFilter}` : `chapter_${ch.index}`;
         const savedIdx = userStore.moduleProgress ? userStore.moduleProgress[progKey] : 0;
+        const reciteKey = progKey + '_recite';
+        const reciteIdx = (userStore.reciteProgress?.[reciteKey]?.index ?? userStore.moduleProgress?.[reciteKey]) || 0;
+        const reciteLabel = (reciteIdx > 0 && reciteIdx < total) ? `📖 续背 #${reciteIdx + 1}` : '📖 背题';
         const isCompleted = (answeredInCh >= total);
 
         return `
@@ -4390,7 +4474,10 @@
               </div>
             </div>
             <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
-              <button class="chapter-action-btn">${(!isCompleted && savedIdx > 0 && savedIdx < total) ? `继续第 ${savedIdx + 1} 题` : (isCompleted ? '重新复习' : '进入刷题')}</button>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+                <button class="btn-recite-ch" style="padding:5px 10px; font-size:12px;" onclick="event.stopPropagation(); startChapterQuiz(${ch.index}, null, true)" title="直接背诵本章全部题目的答案与深度解析（不计已刷/错题）">${reciteLabel}</button>
+                <button class="chapter-action-btn">${(!isCompleted && savedIdx > 0 && savedIdx < total) ? `继续第 ${savedIdx + 1} 题` : (isCompleted ? '重新复习' : '进入刷题')}</button>
+              </div>
               ${wrongInCh > 0 ? `
                 <div style="display:flex; gap:4px; margin-top:2px;">
                   <button class="btn-recite-ch" onclick="event.stopPropagation(); startChapterWrongQuiz(${ch.index}, 'recite')" title="直接看答案背诵本章错题">📖 背错题 (${wrongInCh})</button>
@@ -4493,10 +4580,12 @@
     }
 
     function saveWrongProgressForCurrent(triggerCloud = false) {
-      if ((currentMode !== 'wrong' && currentMode !== 'bookmark' && currentMode !== 'slashed') || !currentQuestions || currentQuestions.length === 0) return;
+      const isReciteTracked = (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed' || currentMode === 'unanswered' || currentMode === 'full_recite' || (currentModuleKey && currentModuleKey.endsWith('_recite')));
+      if (!isReciteTracked || !currentQuestions || currentQuestions.length === 0) return;
       const q = currentQuestions[currentIndex];
       if (!q) return;
       const now = Date.now();
+      const prevSavedIdx = (currentModuleKey && (userStore.reciteProgress?.[currentModuleKey]?.index ?? userStore.moduleProgress?.[currentModuleKey])) || 0;
 
       if (!userStore.moduleProgress) userStore.moduleProgress = {};
       if (!userStore.reciteProgress) userStore.reciteProgress = {};
@@ -4524,7 +4613,8 @@
         }
       }
 
-      saveStore(triggerCloud);
+      const shouldCloud = !!(triggerCloud && (currentIndex > 0 || prevSavedIdx > 0 || currentSavedRoundId));
+      saveStore(shouldCloud);
     }
 
     function restoreWrongProgressIndex(moduleKey, questionsList, savedRound = null, mode = 'recite') {
@@ -4638,13 +4728,15 @@
     // ==========================================
     // 6. 刷题引擎 (各模式入口)
     // ==========================================
-    function startChapterQuiz(chIndex, targetQId = null) {
+    function startChapterQuiz(chIndex, targetQId = null, startInRecite = false) {
       currentMode = 'chapter';
+      isReciteMode = !!startInRecite;
       const useFilter = (!targetQId && activeSubject === 'ds' && dsChapterFilter && dsChapterFilter !== 'all');
-      currentModuleKey = useFilter ? `chapter_${chIndex}_${dsChapterFilter}` : ('chapter_' + chIndex);
+      const baseKey = useFilter ? `chapter_${chIndex}_${dsChapterFilter}` : ('chapter_' + chIndex);
+      currentModuleKey = isReciteMode ? (baseKey + '_recite') : baseKey;
       const rawList = ALL_QUESTIONS.filter(q => q.chapter_index === chIndex && (!useFilter || q.category === dsChapterFilter));
       currentQuestions = rawList.map(rawQ => {
-        const h = userStore.history[rawQ.id];
+        const h = (!isReciteMode && userStore.history[rawQ.id]) ? userStore.history[rawQ.id] : null;
         if (h) {
           return createSessionQuestion(rawQ, h.shuffledOrder || null, false);
         } else {
@@ -4656,6 +4748,11 @@
         // 从总览指定题目跳转
         const targetIdx = currentQuestions.findIndex(q => q.id === targetQId);
         currentIndex = (targetIdx !== -1) ? targetIdx : 0;
+      } else if (isReciteMode) {
+        currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
+        if (currentIndex > 0) {
+          showToast(`已恢复本章上次背题位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+        }
       } else {
         // 自动恢复上次做题位置
         const saved = userStore.moduleProgress ? userStore.moduleProgress[currentModuleKey] : undefined;
@@ -4783,6 +4880,40 @@
       setupQuizSession();
     }
 
+    function startUnansweredReciteQuiz() {
+      const rawList = ALL_QUESTIONS.filter(q => !userStore.history[q.id]);
+      if (rawList.length === 0) {
+        alert('🎉 太棒了！当前学科所有题目都已做过，可直接点击「📖 全库背题」或进入错题本背诵！');
+        return;
+      }
+      currentMode = 'unanswered';
+      isReciteMode = true;
+      currentSavedRoundId = null;
+      currentModuleKey = 'unanswered_recite';
+      currentWrongCategoryTitle = '📖 未做新题';
+      currentQuestions = rawList.map(rawQ => createSessionQuestion(rawQ, null, isShuffleOptionsEnabled()));
+      currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
+      if (currentIndex > 0) {
+        showToast(`已恢复未做新题上次背诵位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+      }
+      setupQuizSession();
+    }
+
+    function startFullReciteQuiz() {
+      if (!ALL_QUESTIONS || ALL_QUESTIONS.length === 0) return;
+      currentMode = 'full_recite';
+      isReciteMode = true;
+      currentSavedRoundId = null;
+      currentModuleKey = 'full_bank_recite';
+      currentWrongCategoryTitle = '📖 全库按序';
+      currentQuestions = ALL_QUESTIONS.map(rawQ => createSessionQuestion(rawQ, null, isShuffleOptionsEnabled()));
+      currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
+      if (currentIndex > 0) {
+        showToast(`已恢复全库背题上次位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
+      }
+      setupQuizSession();
+    }
+
     function startWrongBookQuiz(category = 'all', explicitMode = null) {
       const mode = explicitMode || currentWrongStudyMode;
       isReciteMode = (mode === 'recite');
@@ -4842,6 +4973,7 @@
 
     function startMockExam() {
       currentMode = 'exam';
+      isReciteMode = false;
       examAnswers = { _submitted: false };
       let rawExamList = [];
 
@@ -5272,7 +5404,7 @@
                            (currentMode === 'slashed') ? !!slashedSessionAnswers[q.id] :
                            (currentMode === 'mixed') ? !!mixedSessionAnswers[q.id] :
                            !!userStore.history[q.id];
-        if (!isAnswered && currentMode !== 'exam_review') {
+        if ((!isAnswered || (isReciteMode && isReciteSupportedMode(currentMode))) && currentMode !== 'exam_review') {
           const rawQ = getRawQuestion(q.id);
           currentQuestions[currentIndex] = createSessionQuestion(rawQ, null, enabled);
           renderCurrentQuestion();
@@ -5349,7 +5481,7 @@
 
       const btnToggle = document.getElementById('btnQuizModeToggle');
       if (btnToggle) {
-        if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
+        if (isReciteSupportedMode(currentMode)) {
           btnToggle.style.display = 'inline-flex';
           updateQuizModeToggleBtn();
         } else {
@@ -5564,7 +5696,7 @@
       // 实时保存用户在当前模块下的做题位置
       if (currentMode === 'mixed') {
         persistCurrentMixedSession(false);
-      } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
+      } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed' || currentMode === 'unanswered' || currentMode === 'full_recite' || (currentModuleKey && currentModuleKey.endsWith('_recite'))) {
         saveWrongProgressForCurrent(false);
       } else if (currentModuleKey) {
         if (!userStore.moduleProgress) userStore.moduleProgress = {};
@@ -5584,12 +5716,22 @@
       if (currentMode === 'mixed') {
         modeTitle = (currentMixedOrder === 'random') ? '🎲 随机乱序刷' : (currentMixedOrder === 'choice_random' ? '🎯 仅刷选择题' : '🔢 顺序连贯刷');
       } else if (currentMode === 'category') modeTitle = currentWrongCategoryTitle || '📂 分类专项';
+      else if (currentMode === 'unanswered') modeTitle = '📖 未做新题';
+      else if (currentMode === 'full_recite') modeTitle = '📖 全库背题';
       else if (currentMode === 'wrong') modeTitle = currentWrongCategoryTitle || '📕 错题攻坚';
       else if (currentMode === 'bookmark') modeTitle = currentWrongCategoryTitle || '⭐ 重点标记';
       else if (currentMode === 'slashed') modeTitle = currentWrongCategoryTitle || '⚔️ 已斩题目';
       else if (currentMode === 'exam') modeTitle = '⏱️ 全真模考';
       else if (currentMode === 'exam_review') modeTitle = '🔍 模考复盘';
       else modeTitle = q.chapter_title;
+
+      if (['chapter', 'category', 'mixed', 'unanswered', 'full_recite'].includes(currentMode)) {
+        if (isReciteMode) {
+          modeTitle += ' · 背题模式';
+        } else if (currentMode === 'unanswered' || currentMode === 'full_recite') {
+          modeTitle += ' · 做题自测';
+        }
+      }
       document.getElementById('quizModeLabel').textContent = modeTitle;
 
       // 题型徽章
@@ -5651,7 +5793,7 @@
       const optionsContainer = document.getElementById('optionsContainer');
       currentMultiSelection.clear();
 
-      const inRecite = (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed'));
+      const inRecite = (isReciteMode && isReciteSupportedMode(currentMode));
       const prevWrongKeys = inRecite ? getPreviouslyWrongCanonicalKeys(q.id) : new Set();
       const hasImgOptions = q.options.some(o => !!o.image);
       optionsContainer.className = hasImgOptions ? 'options-container options-img-grid' : 'options-container';
@@ -5688,8 +5830,9 @@
         `;
       }).join('');
 
-      // 控制“我不会”与多选题提交栏显隐
+      // 控制“我不会”、“背题”与多选题提交栏显隐
       const actionBar = document.getElementById('quizActionBar');
+      const btnReciteAction = document.getElementById('btnReciteAction');
       const btnDontKnow = document.getElementById('btnDontKnow');
       const btnMultiSubmit = document.getElementById('btnMultiSubmit');
 
@@ -5697,6 +5840,7 @@
         if (actionBar) actionBar.style.display = 'none';
       } else {
         if (actionBar) actionBar.style.display = 'flex';
+        if (btnReciteAction) btnReciteAction.style.display = isReciteSupportedMode(currentMode) ? 'inline-flex' : 'none';
         if (btnDontKnow) btnDontKnow.style.display = 'inline-flex';
         if (btnMultiSubmit) {
           btnMultiSubmit.style.display = (q.type === 'multiple') ? 'inline-flex' : 'none';
@@ -5741,6 +5885,10 @@
           nextBtn.textContent = '📋 返回成绩单';
         } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
           nextBtn.textContent = isReciteMode ? '🏁 背完本轮 (去重刷)' : '🏁 完成本轮 (背诵/重刷)';
+        } else if (currentMode === 'unanswered' || currentMode === 'full_recite') {
+          nextBtn.textContent = isReciteMode ? '🏁 完成本轮背题' : '🏁 完成本轮练习';
+        } else if ((currentMode === 'chapter' || currentMode === 'category') && isReciteMode) {
+          nextBtn.textContent = '🏁 完成本单元背题';
         } else if (currentMode === 'mixed') {
           nextBtn.textContent = '🏁 完成本轮 (背诵错题/重刷)';
         } else {
@@ -5757,8 +5905,8 @@
     // 8. 用户点击选项与判分 (驾考即选即判)
     // ==========================================
     function handleOptionClick(optKey) {
-      if (isReciteMode && (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed')) {
-        showToast('💡 当前为背题模式，答案与解析已完全呈现。若要自测可点击右上角“✍️ 切为做题模式”');
+      if (isReciteMode && isReciteSupportedMode(currentMode)) {
+        showToast('💡 当前为背题模式（答案与解析已全显，不计入做题记录）。若要自测请点右上角“✍️ 切为做题模式”或按 R 键');
         return;
       }
       const q = currentQuestions[currentIndex];
@@ -6056,6 +6204,7 @@
     // 8.5 “我不会”专属处理逻辑
     // ==========================================
     function handleDontKnow() {
+      if (isReciteMode && isReciteSupportedMode(currentMode)) return;
       const q = currentQuestions[currentIndex];
 
       if (currentMode === 'exam_review') return;
@@ -6123,14 +6272,22 @@
       card.classList.add('visible');
 
       document.getElementById('analysisCorrectAns').textContent = `正确答案：${q.answer}`;
-      if (userAns === '我不会') {
+      const isReciteAns = (userAns === '背诵模式');
+      if (isReciteAns) {
+        document.getElementById('analysisUserAns').textContent = '📖 背题模式 · 答案与解析全显（不计已刷/错题）';
+      } else if (userAns === '我不会') {
         document.getElementById('analysisUserAns').textContent = '你的选择：🤷 我不会 (已收入错题本 ✕)';
       } else if (userAns === '已斩') {
         document.getElementById('analysisUserAns').textContent = '你的选择：⚔️ 已斩掉此题 (已掌握 ✓)';
       } else {
         document.getElementById('analysisUserAns').textContent = `你的选择：${userAns} (${isCorrect ? '回答正确 ✓' : '回答错误 ✕'})`;
       }
-      document.getElementById('analysisUserAns').style.color = isCorrect ? '#047857' : '#b91c1c';
+      document.getElementById('analysisUserAns').style.color = (isReciteAns || isCorrect) ? '#047857' : '#b91c1c';
+
+      const btnRetryQ = document.getElementById('btnRetryQuestion');
+      if (btnRetryQ) btnRetryQ.style.display = isReciteAns ? 'none' : 'inline-flex';
+      const btnPracticeFromRecite = document.getElementById('btnPracticeFromRecite');
+      if (btnPracticeFromRecite) btnPracticeFromRecite.style.display = isReciteAns ? 'inline-flex' : 'none';
 
       const wrongRecord = userStore.wrongBook[q.id];
       const wrongTag = document.getElementById('analysisWrongCountTag');
@@ -6378,6 +6535,7 @@
     // 9. 翻页导航与模拟考交卷
     // ==========================================
     function autoSubmitCurrentIfMulti() {
+      if (isReciteMode && isReciteSupportedMode(currentMode)) return;
       const q = currentQuestions[currentIndex];
       if (q && q.type === 'multiple' && currentMultiSelection && currentMultiSelection.size > 0) {
         const isAnswered = (currentMode === 'exam') ? !!examAnswers[q.id] :
@@ -6417,6 +6575,14 @@
           openWrongRoundSummaryModal();
         } else if (currentMode === 'mixed') {
           openMixedRoundSummaryModal();
+        } else if (currentMode === 'unanswered' || currentMode === 'full_recite' || ((currentMode === 'chapter' || currentMode === 'category') && isReciteMode)) {
+          if (currentModuleKey) {
+            if (userStore.moduleProgress) userStore.moduleProgress[currentModuleKey] = 0;
+            if (userStore.reciteProgress && currentModuleKey.endsWith('_recite')) delete userStore.reciteProgress[currentModuleKey];
+          }
+          saveStore(false);
+          alert(`🎉 恭喜！本单元全部 ${currentQuestions.length} 道题目的背诵/复习已完成！`);
+          goHome();
         } else {
           // 章节/分类刷完：若存在做错题，自动归档为一遍错题记录
           if ((currentMode === 'chapter' || currentMode === 'category') && currentQuestions.length > 0) {
@@ -6848,10 +7014,13 @@
 
     function jumpToExamReview(idx) {
       currentMode = 'exam_review';
+      isReciteMode = false;
       currentIndex = idx;
       switchView('viewQuiz');
       document.getElementById('examTimerDisplay').style.display = 'none';
       document.getElementById('btnExamSubmit').style.display = 'none';
+      const btnToggle = document.getElementById('btnQuizModeToggle');
+      if (btnToggle) btnToggle.style.display = 'none';
       document.getElementById('autoNextToggleLabel').style.display = 'none';
       const shuffleToggleLabel = document.getElementById('shuffleOptionsToggleLabel');
       if (shuffleToggleLabel) shuffleToggleLabel.style.display = 'none';
@@ -6911,6 +7080,15 @@
       document.getElementById('ovCorrectCount').textContent = totalCorrect;
       document.getElementById('ovWrongCount').textContent = totalWrong;
       document.getElementById('ovUnansCount').textContent = totalUnanswered;
+      const ovReciteBtn = document.getElementById('ovBtnReciteUnans');
+      if (ovReciteBtn) {
+        if (totalUnanswered > 0) {
+          ovReciteBtn.style.display = 'inline-flex';
+          ovReciteBtn.textContent = `📖 背未做题 (${totalUnanswered})`;
+        } else {
+          ovReciteBtn.style.display = 'none';
+        }
+      }
 
       // 按 18 个章节渲染题号网格
       let html = '';
@@ -7111,6 +7289,8 @@
         handleOptionClick(key);
       } else if (key === 'W' || e.key === '?') {
         handleDontKnow();
+      } else if (key === 'R' && !isAnyModalOpen() && isReciteSupportedMode(currentMode)) {
+        toggleQuizReciteMode();
       } else if (key === 'M' && !isAnyModalOpen()) {
         toggleCurrentBookmark();
       } else if (key === 'X' && !isAnyModalOpen()) {
@@ -7594,9 +7774,12 @@
         <!-- 动态生成 18 个章节的分组题号网格 -->
       </div>
 
-      <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center;">
+      <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
         <span style="font-size:12px; color:var(--text-sub);">点击任意题号直接跳入该题作答/复习</span>
-        <button class="btn-sm btn-primary" onclick="closeOverviewModal()">关闭总览</button>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn-sm btn-secondary" id="ovBtnReciteUnans" style="background:#ecfdf5; color:#047857; border-color:#a7f3d0;" onclick="closeOverviewModal(); startUnansweredReciteQuiz();">📖 背未做题</button>
+          <button class="btn-sm btn-primary" onclick="closeOverviewModal()">关闭总览</button>
+        </div>
       </div>
     </div>
   </div>
