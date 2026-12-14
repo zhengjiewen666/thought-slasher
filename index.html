@@ -2744,7 +2744,7 @@
         <span><span class="kbd">W</span> 我不会</span>
         <span><span class="kbd">R</span> 背题/做题切换</span>
         <span><span class="kbd">M</span> 标记题目</span>
-        <span><span class="kbd">X</span> 斩掉错题</span>
+        <span><span class="kbd">X</span> / <span class="kbd">0</span> 斩掉此题</span>
         <span><span class="kbd">Enter</span> 提交多选 / 下一题</span>
         <span><span class="kbd">Q</span> / <span class="kbd">←</span> 上一题 · <span class="kbd">G</span> / <span class="kbd">→</span> 下一题</span>
       </div>
@@ -7446,7 +7446,7 @@
         toggleQuizReciteMode();
       } else if (code === 'KeyM' || key === 'M') {
         toggleCurrentBookmark();
-      } else if (code === 'KeyX' || key === 'X') {
+      } else if (code === 'KeyX' || key === 'X' || (!e.shiftKey && (code === 'Digit0' || code === 'Numpad0' || key === '0'))) {
         const q = currentQuestions[currentIndex];
         if (q && currentMode !== 'exam') {
           slashCurrentWrongQuestion();
