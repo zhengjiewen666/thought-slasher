@@ -2740,7 +2740,7 @@
       <!-- 电脑端键盘提示 -->
       <div class="pc-kbd-bar">
         <span>⌨️ 键盘快捷盲操：</span>
-        <span><span class="kbd">A</span> / <span class="kbd">S</span> / <span class="kbd">D</span> / <span class="kbd">F</span> 选 A/B/C/D</span>
+        <span><span class="kbd">1</span> / <span class="kbd">2</span> / <span class="kbd">3</span> / <span class="kbd">4</span> 选 A/B/C/D</span>
         <span><span class="kbd">W</span> 我不会</span>
         <span><span class="kbd">R</span> 背题/做题切换</span>
         <span><span class="kbd">M</span> 标记题目</span>
@@ -7407,10 +7407,13 @@
     }
 
     // ==========================================
-    // 12. 键盘快捷盲操 (PC 端左手单手极速刷题)
+    // 12. 键盘快捷盲操 (PC 端极速刷题：1234选选项，Q/G切题)
     // ==========================================
-    const ASDF_OPTION_BY_CODE = { KeyA: 'A', KeyS: 'B', KeyD: 'C', KeyF: 'D' };
-    const ASDF_OPTION_BY_KEY = { A: 'A', S: 'B', D: 'C', F: 'D' };
+    const NUM_OPTION_BY_CODE = {
+      Digit1: 'A', Digit2: 'B', Digit3: 'C', Digit4: 'D',
+      Numpad1: 'A', Numpad2: 'B', Numpad3: 'C', Numpad4: 'D'
+    };
+    const NUM_OPTION_BY_KEY = { '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
@@ -7430,7 +7433,7 @@
 
       const key = (e.key || '').toUpperCase();
       const code = e.code || '';
-      const mappedOpt = ASDF_OPTION_BY_CODE[code] || ASDF_OPTION_BY_KEY[key];
+      const mappedOpt = !e.shiftKey ? (NUM_OPTION_BY_CODE[code] || NUM_OPTION_BY_KEY[key]) : null;
 
       if (mappedOpt) {
         const q = currentQuestions[currentIndex];
