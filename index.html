@@ -2746,7 +2746,7 @@
         <span><span class="kbd">M</span> 标记题目</span>
         <span><span class="kbd">X</span> 斩掉错题</span>
         <span><span class="kbd">Enter</span> 提交多选 / 下一题</span>
-        <span><span class="kbd">←</span> / <span class="kbd">→</span> 切换题目</span>
+        <span><span class="kbd">Q</span> / <span class="kbd">←</span> 上一题 · <span class="kbd">G</span> / <span class="kbd">→</span> 下一题</span>
       </div>
     </section>
 
@@ -7409,8 +7409,8 @@
     // ==========================================
     // 12. 键盘快捷盲操 (PC 端左手单手极速刷题)
     // ==========================================
-    const ASDF_OPTION_BY_CODE = { KeyA: 'A', KeyS: 'B', KeyD: 'C', KeyF: 'D', KeyG: 'E' };
-    const ASDF_OPTION_BY_KEY = { A: 'A', S: 'B', D: 'C', F: 'D', G: 'E' };
+    const ASDF_OPTION_BY_CODE = { KeyA: 'A', KeyS: 'B', KeyD: 'C', KeyF: 'D' };
+    const ASDF_OPTION_BY_KEY = { A: 'A', S: 'B', D: 'C', F: 'D' };
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
@@ -7456,10 +7456,10 @@
         } else {
           nextQuestion();
         }
-      } else if (code === 'ArrowRight' || code === 'Space') {
+      } else if (code === 'ArrowRight' || code === 'Space' || code === 'KeyG' || key === 'G') {
         e.preventDefault();
         nextQuestion();
-      } else if (code === 'ArrowLeft') {
+      } else if (code === 'ArrowLeft' || code === 'KeyQ' || key === 'Q') {
         prevQuestion();
       }
     });
