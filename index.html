@@ -2740,7 +2740,7 @@
       <!-- 电脑端键盘提示 -->
       <div class="pc-kbd-bar">
         <span>⌨️ 键盘快捷盲操：</span>
-        <span><span class="kbd">A</span> / <span class="kbd">B</span> / <span class="kbd">C</span> / <span class="kbd">D</span> 选选项</span>
+        <span><span class="kbd">A</span> / <span class="kbd">S</span> / <span class="kbd">D</span> / <span class="kbd">F</span> 选 A/B/C/D</span>
         <span><span class="kbd">W</span> 我不会</span>
         <span><span class="kbd">R</span> 背题/做题切换</span>
         <span><span class="kbd">M</span> 标记题目</span>
@@ -7407,32 +7407,48 @@
     }
 
     // ==========================================
-    // 12. 键盘快捷盲操 (PC 端极速刷题)
+    // 12. 键盘快捷盲操 (PC 端左手单手极速刷题)
     // ==========================================
+    const ASDF_OPTION_BY_CODE = { KeyA: 'A', KeyS: 'B', KeyD: 'C', KeyF: 'D', KeyG: 'E' };
+    const ASDF_OPTION_BY_KEY = { A: 'A', S: 'B', D: 'C', F: 'D', G: 'E' };
+
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape') {
         navigateBackLevel();
         return;
       }
 
-      const viewQuiz = document.getElementById('viewQuiz');
-      if (!viewQuiz.classList.contains('active')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      const key = e.key.toUpperCase();
-      if (['A', 'B', 'C', 'D', 'E'].includes(key)) {
-        handleOptionClick(key);
-      } else if (key === 'W' || e.key === '?') {
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
+        return;
+      }
+
+      const viewQuiz = document.getElementById('viewQuiz');
+      if (!viewQuiz || !viewQuiz.classList.contains('active') || isAnyModalOpen()) return;
+
+      const key = (e.key || '').toUpperCase();
+      const code = e.code || '';
+      const mappedOpt = ASDF_OPTION_BY_CODE[code] || ASDF_OPTION_BY_KEY[key];
+
+      if (mappedOpt) {
+        const q = currentQuestions[currentIndex];
+        if (q && Array.isArray(q.options) && q.options.some(o => o.key === mappedOpt)) {
+          handleOptionClick(mappedOpt);
+        }
+      } else if (code === 'KeyW' || key === 'W' || e.key === '?') {
         handleDontKnow();
-      } else if (key === 'R' && !isAnyModalOpen() && isReciteSupportedMode(currentMode)) {
+      } else if ((code === 'KeyR' || key === 'R') && isReciteSupportedMode(currentMode)) {
         toggleQuizReciteMode();
-      } else if (key === 'M' && !isAnyModalOpen()) {
+      } else if (code === 'KeyM' || key === 'M') {
         toggleCurrentBookmark();
-      } else if (key === 'X' && !isAnyModalOpen()) {
+      } else if (code === 'KeyX' || key === 'X') {
         const q = currentQuestions[currentIndex];
         if (q && currentMode !== 'exam') {
           slashCurrentWrongQuestion();
         }
-      } else if (e.code === 'Enter') {
+      } else if (code === 'Enter') {
         const q = currentQuestions[currentIndex];
         const btnSubmit = document.getElementById('btnMultiSubmit');
         if (q && q.type === 'multiple' && btnSubmit && btnSubmit.style.display !== 'none' && document.getElementById('quizActionBar')?.style.display !== 'none') {
@@ -7440,10 +7456,10 @@
         } else {
           nextQuestion();
         }
-      } else if (e.code === 'ArrowRight' || e.code === 'Space') {
+      } else if (code === 'ArrowRight' || code === 'Space') {
         e.preventDefault();
         nextQuestion();
-      } else if (e.code === 'ArrowLeft') {
+      } else if (code === 'ArrowLeft') {
         prevQuestion();
       }
     });
