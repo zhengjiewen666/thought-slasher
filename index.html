@@ -3044,7 +3044,7 @@
       // 切换前保存当前会话位置
       const inQuiz = document.getElementById('viewQuiz')?.classList.contains('active');
       if (inQuiz) {
-        if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed') {
+        if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'slashed' || currentMode === 'unanswered' || currentMode === 'full_recite' || (currentModuleKey && currentModuleKey.endsWith('_recite'))) {
           saveWrongProgressForCurrent(false);
         } else if (currentMode === 'mixed') {
           persistCurrentMixedSession(false);
@@ -3208,7 +3208,7 @@
 
       const btnSlashAnalysis = document.getElementById('btnSlashAnalysis');
       if (btnSlashAnalysis) {
-        btnSlashAnalysis.textContent = isSlashedMode ? '↩️ 撤回已斩状态' : (inWrong ? '⚔️ 斩掉错题 (移出错题本)' : '⚔️ 斩掉此题 (直接下一题)');
+        btnSlashAnalysis.textContent = isSlashedMode ? '↩️ 撤回已斩状态' : (inWrong ? '⚔️ 斩掉错题 (移出所有模块)' : '⚔️ 斩掉此题 (仅留已斩列表)');
       }
     }
 
@@ -3771,18 +3771,32 @@
     // 5. 首页统计与章节列表渲染
     // ==========================================
     function updateHomeStats() {
-      const answeredCount = Object.keys(userStore.history).length;
+      const activeQuestions = getActiveQuestions();
+      const activeIdSet = new Set(activeQuestions.map(q => q.id));
+      const slashedCount = Math.max(0, ALL_QUESTIONS.length - activeQuestions.length);
+
+      let answeredCount = 0;
       let correctCount = 0;
-      Object.values(userStore.history).forEach(h => {
+      Object.entries(userStore.history || {}).forEach(([qId, h]) => {
+        if (!h || !activeIdSet.has(qId)) return;
+        answeredCount++;
         if (h.isCorrect) correctCount++;
       });
       const acc = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
+
+      const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+      setTxt('heroOverviewBtn', `📊 ${activeQuestions.length}题全景总览 (红/绿/灰) →`);
+      setTxt('mixedBadge', slashedCount > 0 ? `剩余 ${activeQuestions.length} 题 (已斩 ${slashedCount})` : `全书 ${ALL_QUESTIONS.length} 题`);
+      setTxt('overviewModalTitle', slashedCount > 0 ? `📊 题库全景总览看板 (未斩 ${activeQuestions.length} 题 · 已斩 ${slashedCount} 题)` : `📊 题库全景总览看板 (全书 ${ALL_QUESTIONS.length} 题)`);
+      setTxt('ovBtnAll', `全部 (${activeQuestions.length})`);
+      const hdrOv = document.getElementById('headerOverviewBtn');
+      if (hdrOv) hdrOv.title = `查看 ${activeQuestions.length} 题红绿灰全景总览看板`;
       // 错题按做错遍数精细分级统计 (支持 1次、2次、3次、4次、5次...10次+ 全动态展示)
       let countAll = 0;
       const countMap = {}; // times -> count of questions
 
       Object.keys(userStore.wrongBook).forEach(qId => {
-        if (isQuestionInWrongBook(qId)) {
+        if (activeIdSet.has(qId) && isQuestionInWrongBook(qId)) {
           countAll++;
           const times = userStore.wrongBook[qId]?.count || 1;
           countMap[times] = (countMap[times] || 0) + 1;
@@ -3874,7 +3888,7 @@
         const wChItems = [];
         CHAPTERS.forEach(ch => {
           let wCount = 0;
-          ALL_QUESTIONS.filter(q => q.chapter_index === ch.index).forEach(q => {
+          activeQuestions.filter(q => q.chapter_index === ch.index).forEach(q => {
             if (isQuestionInWrongBook(q.id)) wCount++;
           });
           if (wCount > 0) {
@@ -3901,7 +3915,7 @@
     function renderBookmarkModeCard() {
       const badge = document.getElementById('badgeBookmarkNum');
       const controls = document.getElementById('bookmarkModeControls');
-      const bmList = ALL_QUESTIONS.filter(q => isQuestionBookmarked(q.id));
+      const bmList = getActiveQuestions().filter(q => isQuestionBookmarked(q.id));
       const bmCount = bmList.length;
 
       if (badge) {
@@ -3925,9 +3939,9 @@
     }
 
     function startBookmarkQuiz(mode = 'recite') {
-      let markedList = ALL_QUESTIONS.filter(q => isQuestionBookmarked(q.id));
+      let markedList = getActiveQuestions().filter(q => isQuestionBookmarked(q.id));
       if (markedList.length === 0) {
-        alert('⭐ 暂无已标记的题目！\n\n做题或背题时点击右上角「☆ 标记」(或按 M 键) 即可随时加入。');
+        alert('⭐ 暂无未斩的已标记题目！\n\n做题或背题时点击右上角「☆ 标记」(或按 M 键) 即可随时加入。');
         return;
       }
 
@@ -3964,7 +3978,7 @@
         .replace(/"/g, '&quot;');
     }
 
-    function getSlashedEntries(order = currentSlashedSortOrder) {
+    function getSlashedTimestampMap() {
       const slashedMap = new Map();
       const tombstoneMap = new Map();
 
@@ -4004,14 +4018,37 @@
         });
       }
 
+      for (const [qId, slashedAt] of Array.from(slashedMap.entries())) {
+        const tombTs = tombstoneMap.get(qId) || 0;
+        if (isQuestionInWrongBook(qId) || (slashedAt <= tombTs && tombTs > 0)) {
+          slashedMap.delete(qId);
+        }
+      }
+
+      return slashedMap;
+    }
+
+    function getSlashedIdSet() {
+      return new Set(getSlashedTimestampMap().keys());
+    }
+
+    function isQuestionSlashed(qId) {
+      if (!qId) return false;
+      return getSlashedTimestampMap().has(qId);
+    }
+
+    function getActiveQuestions() {
+      const slashedSet = getSlashedIdSet();
+      return ALL_QUESTIONS.filter(q => !slashedSet.has(q.id));
+    }
+
+    function getSlashedEntries(order = currentSlashedSortOrder) {
+      const slashedMap = getSlashedTimestampMap();
       const origOrderMap = new Map();
       ALL_QUESTIONS.forEach((q, idx) => origOrderMap.set(q.id, idx));
 
       const entries = [];
       for (const [qId, slashedAt] of slashedMap.entries()) {
-        if (isQuestionInWrongBook(qId)) continue;
-        const tombTs = tombstoneMap.get(qId) || 0;
-        if (slashedAt <= tombTs && tombTs > 0) continue;
         const q = getRawQuestion(qId);
         if (!q) continue;
         entries.push({
@@ -4042,6 +4079,20 @@
       renderSlashedModeCard();
     }
 
+    function clearSlashedLegacyMarkers(qId, now) {
+      if (userStore.history && userStore.history[qId]?.userAns === '已斩') {
+        delete userStore.history[qId];
+      }
+      if (Array.isArray(userStore.wrongRounds)) {
+        userStore.wrongRounds.forEach(round => {
+          if (round && Array.isArray(round.slashedIds) && round.slashedIds.includes(qId)) {
+            round.slashedIds = round.slashedIds.filter(id => id !== qId);
+            round.updatedAt = now;
+          }
+        });
+      }
+    }
+
     function unslashQuestion(qId, evt) {
       if (evt && evt.stopPropagation) evt.stopPropagation();
       const now = Date.now();
@@ -4051,10 +4102,12 @@
       if (userStore.wrongBook && userStore.wrongBook[qId] && (userStore.wrongBook[qId].lastWrongTime || 0) > 0 && (userStore.wrongBook[qId].removedTime || 0) > 0) {
         userStore.wrongBook[qId].removedTime = 0;
       }
+      clearSlashedLegacyMarkers(qId, now);
 
       userStore.last_modified = now;
       saveStore(true);
       updateHomeStats();
+      renderChapterList();
       showToast('↩️ 已撤回该题的已斩状态');
     }
 
@@ -4184,10 +4237,47 @@
     }
 
     function getMixedPool(order = 'random') {
+      const activePool = getActiveQuestions();
       if (order === 'choice_random') {
-        return ALL_QUESTIONS.filter(q => q.category !== 'judge');
+        return activePool.filter(q => q.category !== 'judge');
       }
-      return ALL_QUESTIONS;
+      return activePool;
+    }
+
+    function getValidMixedSessionState(order = 'random') {
+      const key = 'mixed_' + order;
+      const pool = getMixedPool(order);
+      const poolMap = new Map(pool.map(q => [q.id, q]));
+      const saved = (userStore.mixedSessions) ? userStore.mixedSessions[key] : null;
+      if (!saved || !Array.isArray(saved.orderIds) || saved.orderIds.length === 0 || pool.length === 0) {
+        return { key, pool, poolMap, saved, validIds: [], answers: {}, answeredCnt: 0, wrongCnt: 0, index: 0, hasProgress: false };
+      }
+
+      const validIds = saved.orderIds.filter(id => poolMap.has(id));
+      if (validIds.length === 0) {
+        return { key, pool, poolMap, saved, validIds: [], answers: {}, answeredCnt: 0, wrongCnt: 0, index: 0, hasProgress: false };
+      }
+
+      const validSet = new Set(validIds);
+      // 若之前有已斩题目被撤回恢复，追加到本轮队列末尾，同时保留原有作答与进度
+      pool.forEach(q => {
+        if (!validSet.has(q.id)) {
+          validIds.push(q.id);
+          validSet.add(q.id);
+        }
+      });
+
+      const filteredAnswers = {};
+      Object.entries(saved.answers || {}).forEach(([qId, rec]) => {
+        if (validSet.has(qId) && rec) filteredAnswers[qId] = rec;
+      });
+      const answeredCnt = Object.keys(filteredAnswers).length;
+      const wrongCnt = Object.values(filteredAnswers).filter(r => r && !r.isCorrect).length;
+      const rawIdx = (typeof saved.index === 'number' && !isNaN(saved.index)) ? saved.index : 0;
+      const index = Math.min(Math.max(0, rawIdx), validIds.length - 1);
+      const hasProgress = (answeredCnt > 0 || index > 0);
+
+      return { key, pool, poolMap, saved, validIds, answers: filteredAnswers, answeredCnt, wrongCnt, index, hasProgress };
     }
 
     function renderDsCategorySection() {
@@ -4199,9 +4289,10 @@
         return;
       }
       sec.style.display = 'block';
+      const activeQuestions = getActiveQuestions();
 
       grid.innerHTML = DS_CATEGORIES.map(cat => {
-        const list = ALL_QUESTIONS.filter(q => q.category === cat.key);
+        const list = activeQuestions.filter(q => q.category === cat.key);
         const total = list.length;
         let answered = 0;
         let wrong = 0;
@@ -4251,10 +4342,11 @@
         return;
       }
       bar.style.display = 'flex';
+      const activeQuestions = getActiveQuestions();
       const pills = [
-        { key: 'all', label: `全部 (${ALL_QUESTIONS.length})` },
+        { key: 'all', label: `全部 (${activeQuestions.length})` },
         ...DS_CATEGORIES.map(c => {
-          const cnt = ALL_QUESTIONS.filter(q => q.category === c.key).length;
+          const cnt = activeQuestions.filter(q => q.category === c.key).length;
           return { key: c.key, label: `${c.icon} ${c.label.replace('转选择', '转选')} (${cnt})` };
         })
       ];
@@ -4271,9 +4363,9 @@
 
     function startCategoryQuiz(catKey, targetQId = null, startInRecite = false) {
       const cat = DS_CATEGORIES.find(c => c.key === catKey);
-      const rawList = ALL_QUESTIONS.filter(q => q.category === catKey);
+      const rawList = getActiveQuestions().filter(q => q.category === catKey);
       if (rawList.length === 0) {
-        alert('该题型暂无题目！');
+        alert('🎉 该题型题目已全部斩光！可在首页「⚔️ 已斩题目列表」查看或撤回。');
         return;
       }
       currentMode = 'category';
@@ -4296,8 +4388,8 @@
         }
       } else {
         const saved = userStore.moduleProgress ? userStore.moduleProgress[currentModuleKey] : 0;
-        if (saved > 0 && saved < currentQuestions.length) {
-          currentIndex = saved;
+        if (saved > 0 && currentQuestions.length > 0) {
+          currentIndex = Math.min(saved, currentQuestions.length - 1);
           showToast(`已恢复【${cat ? cat.label : catKey}】上次进度：第 ${currentIndex + 1} 题`);
         } else {
           currentIndex = 0;
@@ -4310,7 +4402,7 @@
       const mode = explicitMode || currentWrongStudyMode;
       isReciteMode = (mode === 'recite');
       const cat = DS_CATEGORIES.find(c => c.key === catKey);
-      let catWrong = ALL_QUESTIONS.filter(q => q.category === catKey && isQuestionInWrongBook(q.id));
+      let catWrong = getActiveQuestions().filter(q => q.category === catKey && isQuestionInWrongBook(q.id));
       if (catWrong.length === 0) {
         alert(`🎉 【${cat ? cat.label : catKey}】当前暂无错题！`);
         return;
@@ -4334,7 +4426,6 @@
       const container = document.getElementById('mixedModeControls');
       if (!container) return;
 
-      const sessions = userStore.mixedSessions || {};
       const configs = [
         { order: 'random', icon: '🎲', freshLabel: '随机乱序刷', continueLabel: '继续随机刷', btnClass: 'btn-primary' },
         { order: 'order', icon: '🔢', freshLabel: '顺序连贯刷', continueLabel: '继续顺序刷', btnClass: 'btn-secondary' }
@@ -4344,15 +4435,11 @@
       }
 
       const rowsHtml = configs.map(cfg => {
-        const pool = getMixedPool(cfg.order);
-        const total = pool.length;
-        const key = 'mixed_' + cfg.order;
-        const sess = sessions[key];
-        const answers = (sess && sess.answers) ? sess.answers : {};
-        const answeredCnt = Object.keys(answers).length;
-        const wrongCnt = Object.values(answers).filter(r => r && !r.isCorrect).length;
-        const savedIdx = (sess && typeof sess.index === 'number') ? sess.index : 0;
-        const hasProgress = !!(sess && Array.isArray(sess.orderIds) && sess.orderIds.length === total && (answeredCnt > 0 || savedIdx > 0));
+        const state = getValidMixedSessionState(cfg.order);
+        const total = state.pool.length;
+        const answeredCnt = state.answeredCnt;
+        const wrongCnt = state.wrongCnt;
+        const hasProgress = state.hasProgress;
 
         const mainLabel = hasProgress
           ? `${cfg.icon} ${cfg.continueLabel} (已刷 ${answeredCnt}/${total})`
@@ -4377,11 +4464,12 @@
         `;
       }).join('');
 
-      const unansweredCount = ALL_QUESTIONS.filter(q => !userStore.history[q.id]).length;
+      const activeQuestions = getActiveQuestions();
+      const unansweredCount = activeQuestions.filter(q => !userStore.history[q.id]).length;
       const unansIdx = (userStore.reciteProgress?.['unanswered_recite']?.index ?? userStore.moduleProgress?.['unanswered_recite']) || 0;
       const unansHint = (unansweredCount > 0 && unansIdx > 0 && unansIdx < unansweredCount) ? ` · 续#${unansIdx + 1}` : '';
       const fullIdx = (userStore.reciteProgress?.['full_bank_recite']?.index ?? userStore.moduleProgress?.['full_bank_recite']) || 0;
-      const fullHint = (ALL_QUESTIONS.length > 0 && fullIdx > 0 && fullIdx < ALL_QUESTIONS.length) ? ` · 续#${fullIdx + 1}` : '';
+      const fullHint = (activeQuestions.length > 0 && fullIdx > 0 && fullIdx < activeQuestions.length) ? ` · 续#${fullIdx + 1}` : '';
 
       container.innerHTML = rowsHtml + `
         <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
@@ -4390,20 +4478,18 @@
               📖 背未做题 (${unansweredCount} 题${unansHint})
             </button>
           ` : ''}
-          <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 12px; color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff;" onclick="startFullReciteQuiz()" title="按章节顺序直接背诵全库所有题目的答案与解析">
-            📖 全库背题 (${ALL_QUESTIONS.length} 题${fullHint})
+          <button class="btn-sm btn-secondary" style="font-size:12px; padding:5px 12px; color:#1d4ed8; border-color:#bfdbfe; background:#eff6ff;" onclick="startFullReciteQuiz()" title="按章节顺序直接背诵未斩题目的答案与解析">
+            📖 全库背题 (${activeQuestions.length} 题${fullHint})
           </button>
         </div>
       `;
     }
 
     function reciteMixedSessionWrongs(order = 'random') {
-      const key = 'mixed_' + order;
-      const sess = userStore.mixedSessions ? userStore.mixedSessions[key] : null;
-      const answers = (sess && sess.answers) ? sess.answers : {};
-      const wrongIds = Object.keys(answers).filter(qId => answers[qId] && !answers[qId].isCorrect);
+      const state = getValidMixedSessionState(order);
+      const wrongIds = Object.keys(state.answers).filter(qId => state.answers[qId] && !state.answers[qId].isCorrect && !isQuestionSlashed(qId));
       if (wrongIds.length === 0) {
-        alert('🎉 当前这一遍暂无错题！');
+        alert('🎉 当前这一遍暂无未斩错题！');
         return;
       }
       const modeName = (order === 'random') ? '随机乱序刷' : (order === 'choice_random' ? '仅选择混刷' : '顺序连贯刷');
@@ -4413,8 +4499,9 @@
     function renderChapterList() {
       const container = document.getElementById('chapterListContainer');
       const useFilter = (activeSubject === 'ds' && dsChapterFilter && dsChapterFilter !== 'all');
+      const activeQuestions = getActiveQuestions();
       const html = CHAPTERS.map(ch => {
-        const allChQuestions = ALL_QUESTIONS.filter(q => q.chapter_index === ch.index);
+        const allChQuestions = activeQuestions.filter(q => q.chapter_index === ch.index);
         const chQuestions = useFilter ? allChQuestions.filter(q => q.category === dsChapterFilter) : allChQuestions;
         if (chQuestions.length === 0) return '';
 
@@ -4515,7 +4602,7 @@
       const slashedSet = new Set(round.slashedIds || []);
       const createdAt = round.createdAt || 0;
       return round.wrongIds.filter(qId => {
-        if (slashedSet.has(qId)) return false;
+        if (slashedSet.has(qId) || isQuestionSlashed(qId)) return false;
         const wb = userStore.wrongBook ? userStore.wrongBook[qId] : null;
         if (wb && wb.removedTime && wb.removedTime >= createdAt) return false;
         return true;
@@ -4700,7 +4787,7 @@
 
       const ch = CHAPTERS.find(c => c.index === chIndex);
       if (!ch) return;
-      let chWrong = ALL_QUESTIONS.filter(q => q.chapter_index === chIndex && isQuestionInWrongBook(q.id));
+      let chWrong = getActiveQuestions().filter(q => q.chapter_index === chIndex && isQuestionInWrongBook(q.id));
       if (chWrong.length === 0) {
         alert(`🎉 恭喜！【${ch.title}】目前没有待攻克的错题！`);
         return;
@@ -4734,7 +4821,11 @@
       const useFilter = (!targetQId && activeSubject === 'ds' && dsChapterFilter && dsChapterFilter !== 'all');
       const baseKey = useFilter ? `chapter_${chIndex}_${dsChapterFilter}` : ('chapter_' + chIndex);
       currentModuleKey = isReciteMode ? (baseKey + '_recite') : baseKey;
-      const rawList = ALL_QUESTIONS.filter(q => q.chapter_index === chIndex && (!useFilter || q.category === dsChapterFilter));
+      const rawList = getActiveQuestions().filter(q => q.chapter_index === chIndex && (!useFilter || q.category === dsChapterFilter));
+      if (rawList.length === 0) {
+        alert('🎉 该章节题目已全部斩光！可在首页「⚔️ 已斩题目列表」查看或撤回。');
+        return;
+      }
       currentQuestions = rawList.map(rawQ => {
         const h = (!isReciteMode && userStore.history[rawQ.id]) ? userStore.history[rawQ.id] : null;
         if (h) {
@@ -4756,8 +4847,8 @@
       } else {
         // 自动恢复上次做题位置
         const saved = userStore.moduleProgress ? userStore.moduleProgress[currentModuleKey] : undefined;
-        if (saved !== undefined && saved > 0 && saved < currentQuestions.length) {
-          currentIndex = saved;
+        if (saved !== undefined && saved > 0 && currentQuestions.length > 0) {
+          currentIndex = Math.min(saved, currentQuestions.length - 1);
           showToast(`已为你自动恢复至上次刷题位置：第 ${currentIndex + 1} 题`);
         } else {
           currentIndex = 0;
@@ -4833,14 +4924,17 @@
       currentMixedOrder = order;
       currentModuleKey = 'mixed_' + order;
 
-      const pool = getMixedPool(order);
-      const saved = (!forceRestart && userStore.mixedSessions) ? userStore.mixedSessions[currentModuleKey] : null;
-      const canResume = !!(saved && Array.isArray(saved.orderIds) && saved.orderIds.length === pool.length);
+      const state = getValidMixedSessionState(order);
+      const pool = state.pool;
+      if (pool.length === 0) {
+        alert('🎉 当前全部题目都已斩光！可在首页「⚔️ 已斩题目列表」查看或撤回。');
+        return;
+      }
 
-      if (canResume) {
-        const rawList = saved.orderIds.map(id => getRawQuestion(id)).filter(Boolean);
-        if (rawList.length === pool.length) {
-          mixedSessionAnswers = { ...(saved.answers || {}) };
+      if (!forceRestart && state.validIds.length > 0) {
+        const rawList = state.validIds.map(id => state.poolMap.get(id)).filter(Boolean);
+        if (rawList.length > 0) {
+          mixedSessionAnswers = { ...state.answers };
           currentQuestions = rawList.map(rawQ => {
             const rec = mixedSessionAnswers[rawQ.id];
             if (rec) {
@@ -4848,7 +4942,19 @@
             }
             return createSessionQuestion(rawQ, null, isShuffleOptionsEnabled());
           });
-          currentIndex = (typeof saved.index === 'number' && saved.index >= 0 && saved.index < currentQuestions.length) ? saved.index : 0;
+          currentIndex = Math.min(state.index, currentQuestions.length - 1);
+          // 同步清洗后的队列与进度，移除已斩题并保留已恢复题
+          userStore.mixedSessions[currentModuleKey] = {
+            orderIds: rawList.map(q => q.id),
+            index: currentIndex,
+            answers: mixedSessionAnswers,
+            startedAt: state.saved?.startedAt || Date.now(),
+            updatedAt: Date.now()
+          };
+          if (!userStore.moduleProgress) userStore.moduleProgress = {};
+          userStore.moduleProgress[currentModuleKey] = currentIndex;
+          saveStore(false);
+
           const answeredCnt = Object.keys(mixedSessionAnswers).length;
           if (answeredCnt > 0 || currentIndex > 0) {
             const label = (order === 'random') ? '随机乱序刷' : (order === 'choice_random' ? '仅刷选择题' : '顺序连贯刷');
@@ -4881,9 +4987,9 @@
     }
 
     function startUnansweredReciteQuiz() {
-      const rawList = ALL_QUESTIONS.filter(q => !userStore.history[q.id]);
+      const rawList = getActiveQuestions().filter(q => !userStore.history[q.id]);
       if (rawList.length === 0) {
-        alert('🎉 太棒了！当前学科所有题目都已做过，可直接点击「📖 全库背题」或进入错题本背诵！');
+        alert('🎉 太棒了！当前学科未斩题目都已做过，可直接点击「📖 全库背题」或进入错题本背诵！');
         return;
       }
       currentMode = 'unanswered';
@@ -4900,13 +5006,17 @@
     }
 
     function startFullReciteQuiz() {
-      if (!ALL_QUESTIONS || ALL_QUESTIONS.length === 0) return;
+      const rawList = getActiveQuestions();
+      if (rawList.length === 0) {
+        alert('🎉 当前全部题目都已斩光！可在首页「⚔️ 已斩题目列表」查看或撤回。');
+        return;
+      }
       currentMode = 'full_recite';
       isReciteMode = true;
       currentSavedRoundId = null;
       currentModuleKey = 'full_bank_recite';
       currentWrongCategoryTitle = '📖 全库按序';
-      currentQuestions = ALL_QUESTIONS.map(rawQ => createSessionQuestion(rawQ, null, isShuffleOptionsEnabled()));
+      currentQuestions = rawList.map(rawQ => createSessionQuestion(rawQ, null, isShuffleOptionsEnabled()));
       currentIndex = restoreWrongProgressIndex(currentModuleKey, currentQuestions);
       if (currentIndex > 0) {
         showToast(`已恢复全库背题上次位置：第 ${currentIndex + 1} / ${currentQuestions.length} 题`);
@@ -4918,7 +5028,7 @@
       const mode = explicitMode || currentWrongStudyMode;
       isReciteMode = (mode === 'recite');
 
-      const activeWrongQuestions = ALL_QUESTIONS.filter(q => isQuestionInWrongBook(q.id));
+      const activeWrongQuestions = getActiveQuestions().filter(q => isQuestionInWrongBook(q.id));
 
       let filtered = [];
       let catTitle = '全部错题';
@@ -4972,6 +5082,12 @@
     }
 
     function startMockExam() {
+      const activePool = getActiveQuestions();
+      if (activePool.length === 0) {
+        alert('🎉 当前全部题目都已斩光，暂无可抽考的题目！可在首页「⚔️ 已斩题目列表」查看或撤回。');
+        return;
+      }
+
       currentMode = 'exam';
       isReciteMode = false;
       examAnswers = { _submitted: false };
@@ -4982,7 +5098,7 @@
         // 15 单选(2分=30) + 3 多选(4分=12) + 6 填空转选(3分=18) + 6 程填转选(4分=24) + 8 判断(2分=16)
         EXAM_TOTAL_SECONDS = 60 * 60;
         const pickByCat = (catKey, count, pts) => {
-          const pool = shuffleArray(ALL_QUESTIONS.filter(q => q.category === catKey));
+          const pool = shuffleArray(activePool.filter(q => q.category === catKey));
           const chosen = [];
           const usedCh = new Set();
           // 优先保证跨章节均匀覆盖
@@ -5014,7 +5130,7 @@
         EXAM_TOTAL_SECONDS = 45 * 60;
         // 智能均匀抽题：25 单选 + 10 多选
         const byCh = {};
-        ALL_QUESTIONS.forEach(q => {
+        activePool.forEach(q => {
           if (!byCh[q.chapter_index]) byCh[q.chapter_index] = { single: [], multiple: [] };
           byCh[q.chapter_index][q.type].push(q);
         });
@@ -5032,7 +5148,7 @@
 
         // 剩余 7 道单选从剩余单选题中不重复抽取
         const chosenIds = new Set(selectedSingles.map(q => q.id));
-        const remainingSingles = ALL_QUESTIONS.filter(q => q.type === 'single' && !chosenIds.has(q.id));
+        const remainingSingles = activePool.filter(q => q.type === 'single' && !chosenIds.has(q.id));
         remainingSingles.sort(() => Math.random() - 0.5);
         selectedSingles.push(...remainingSingles.slice(0, 25 - selectedSingles.length).map(q => ({ ...q, _examPts: 1 })));
         selectedSingles.sort(() => Math.random() - 0.5);
@@ -5049,6 +5165,11 @@
         }
 
         rawExamList = [...selectedSingles, ...selectedMultiples];
+      }
+
+      if (rawExamList.length === 0) {
+        alert('🎉 当前暂无可抽取的未斩题目！');
+        return;
       }
 
       currentQuestions = rawExamList.map(rawQ => {
@@ -6402,6 +6523,7 @@
         if (userStore.wrongBook && userStore.wrongBook[q.id] && (userStore.wrongBook[q.id].lastWrongTime || 0) > 0 && (userStore.wrongBook[q.id].removedTime || 0) > 0) {
           userStore.wrongBook[q.id].removedTime = 0;
         }
+        clearSlashedLegacyMarkers(q.id, now);
         userStore.last_modified = now;
         currentQuestions.splice(currentIndex, 1);
         delete slashedSessionAnswers[q.id];
@@ -6449,36 +6571,7 @@
       userStore.last_modified = now;
       playSound('correct');
 
-      if (currentMode === 'wrong') {
-        currentQuestions.splice(currentIndex, 1);
-        delete wrongSessionAnswers[q.id];
-
-        if (currentQuestions.length === 0) {
-          if (currentModuleKey) {
-            if (userStore.moduleProgress) userStore.moduleProgress[currentModuleKey] = 0;
-            if (userStore.reciteProgress) delete userStore.reciteProgress[currentModuleKey];
-          }
-          if (currentSavedRoundId && Array.isArray(userStore.wrongRounds)) {
-            const round = userStore.wrongRounds.find(r => r.id === currentSavedRoundId);
-            if (round) {
-              if (isReciteMode) { round.reciteIndex = 0; round.reciteQId = ''; }
-              else { round.practiceIndex = 0; round.practiceQId = ''; }
-              round.updatedAt = now;
-            }
-          }
-          saveStore(true);
-          showToast('⚔️ 已斩掉！🎉 本组错题已全部斩光！');
-          goHome();
-          return;
-        }
-
-        if (currentIndex >= currentQuestions.length) {
-          currentIndex = currentQuestions.length - 1;
-        }
-        saveWrongProgressForCurrent(true);
-        renderCurrentQuestion();
-        showToast(`⚔️ 已斩掉此题！移出错题本（本组剩余 ${currentQuestions.length} 题）`);
-      } else if (currentMode === 'exam_review') {
+      if (currentMode === 'exam_review') {
         saveStore(true);
         if (currentIndex < currentQuestions.length - 1) {
           currentIndex++;
@@ -6490,41 +6583,70 @@
           updateSlashButtonsUI(q);
           showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题');
         }
-      } else {
-        // chapter / mixed / bookmark：若尚未作答直接斩掉，标记为已掌握
-        const hasModeAnswered = (currentMode === 'mixed') ? !!mixedSessionAnswers[q.id] :
-                                (currentMode === 'bookmark') ? !!bookmarkSessionAnswers[q.id] :
-                                !!userStore.history[q.id];
-
-        if (!hasModeAnswered) {
-          if (currentMode === 'mixed') {
-            mixedSessionAnswers[q.id] = { userAns: '已斩', isCorrect: true, shuffledOrder: q._shuffledKeys || null };
-            persistCurrentMixedSession(false);
-          } else if (currentMode === 'bookmark') {
-            bookmarkSessionAnswers[q.id] = { userAns: '已斩', isCorrect: true };
-          }
-          if (!userStore.history[q.id]) {
-            userStore.history[q.id] = {
-              answered: true,
-              userAns: '已斩',
-              canonicalUserAns: '已斩',
-              isCorrect: true,
-              timestamp: now,
-              shuffledOrder: q._shuffledKeys || null
-            };
-          }
-        }
-
-        saveStore(true);
-        if (currentIndex < currentQuestions.length - 1) {
-          currentIndex++;
-          renderCurrentQuestion();
-          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！移出错题本，自动下一题' : '⚔️ 已斩掉此题！标记已掌握，自动下一题');
-        } else {
-          renderCurrentQuestion();
-          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题');
-        }
+        return;
       }
+
+      // 所有常规刷题/背诵模式（wrong/chapter/category/mixed/bookmark/unanswered/full_recite）：
+      // 斩掉后立即从当前队列移除，以后仅在「已斩题目列表」出现
+      currentQuestions.splice(currentIndex, 1);
+      delete wrongSessionAnswers[q.id];
+      delete mixedSessionAnswers[q.id];
+      delete bookmarkSessionAnswers[q.id];
+
+      if (currentQuestions.length === 0) {
+        if (currentModuleKey) {
+          if (userStore.moduleProgress) userStore.moduleProgress[currentModuleKey] = 0;
+          if (userStore.reciteProgress) delete userStore.reciteProgress[currentModuleKey];
+        }
+        if (currentMode === 'mixed' && currentModuleKey && userStore.mixedSessions?.[currentModuleKey]) {
+          userStore.mixedSessions[currentModuleKey] = {
+            orderIds: [],
+            index: 0,
+            answers: {},
+            startedAt: Date.now(),
+            updatedAt: now
+          };
+        }
+        if (currentSavedRoundId && Array.isArray(userStore.wrongRounds)) {
+          const round = userStore.wrongRounds.find(r => r.id === currentSavedRoundId);
+          if (round) {
+            if (isReciteMode) { round.reciteIndex = 0; round.reciteQId = ''; }
+            else { round.practiceIndex = 0; round.practiceQId = ''; }
+            round.updatedAt = now;
+          }
+        }
+        saveStore(true);
+        showToast(currentMode === 'wrong'
+          ? '⚔️ 已斩掉！🎉 本组错题已全部斩光！'
+          : '⚔️ 已斩掉！🎉 本组题目已全部斩光！（可在首页「已斩题目列表」查看）');
+        goHome();
+        return;
+      }
+
+      if (currentIndex >= currentQuestions.length) {
+        currentIndex = currentQuestions.length - 1;
+      }
+
+      const isReciteTracked = (
+        currentMode === 'wrong' ||
+        currentMode === 'bookmark' ||
+        currentMode === 'unanswered' ||
+        currentMode === 'full_recite' ||
+        (currentModuleKey && currentModuleKey.endsWith('_recite'))
+      );
+
+      if (currentMode === 'mixed') {
+        persistCurrentMixedSession(true);
+      } else if (isReciteTracked) {
+        saveWrongProgressForCurrent(true);
+      } else {
+        if (!userStore.moduleProgress) userStore.moduleProgress = {};
+        if (currentModuleKey) userStore.moduleProgress[currentModuleKey] = currentIndex;
+        saveStore(true);
+      }
+
+      renderCurrentQuestion();
+      showToast(`⚔️ 已斩掉此题！仅留「已斩题目列表」（本组剩余 ${currentQuestions.length} 题）`);
     }
 
     function removeCurrentFromWrongBook() {
@@ -6766,7 +6888,7 @@
 
     function startCustomWrongRound(qIdList, mode, title, customModuleKey = null) {
       closeWrongRoundModal();
-      let rawList = (qIdList || []).map(id => getRawQuestion(id)).filter(Boolean);
+      let rawList = (qIdList || []).map(id => getRawQuestion(id)).filter(q => q && !isQuestionSlashed(q.id));
       if (rawList.length === 0) {
         alert('🎉 暂无可练习的题目！');
         goHome();
@@ -7062,12 +7184,15 @@
       const container = document.getElementById('overviewScrollContainer');
       if (!container) return;
 
-      // 实时统计全书 273 题三种状态数量
+      const activeQuestions = getActiveQuestions();
+      const slashedCount = Math.max(0, ALL_QUESTIONS.length - activeQuestions.length);
+
+      // 实时统计未斩题目三种状态数量
       let totalCorrect = 0;
       let totalWrong = 0;
       let totalUnanswered = 0;
 
-      ALL_QUESTIONS.forEach(q => {
+      activeQuestions.forEach(q => {
         const h = userStore.history[q.id];
         if (h) {
           if (h.isCorrect) totalCorrect++;
@@ -7076,6 +7201,15 @@
           totalUnanswered++;
         }
       });
+
+      const ovAllBtn = document.getElementById('ovBtnAll');
+      if (ovAllBtn) ovAllBtn.textContent = `全部 (${activeQuestions.length})`;
+      const ovTitle = document.getElementById('overviewModalTitle');
+      if (ovTitle) {
+        ovTitle.textContent = slashedCount > 0
+          ? `📊 题库全景总览看板 (未斩 ${activeQuestions.length} 题 · 已斩 ${slashedCount} 题)`
+          : `📊 题库全景总览看板 (全书 ${ALL_QUESTIONS.length} 题)`;
+      }
 
       document.getElementById('ovCorrectCount').textContent = totalCorrect;
       document.getElementById('ovWrongCount').textContent = totalWrong;
@@ -7090,10 +7224,10 @@
         }
       }
 
-      // 按 18 个章节渲染题号网格
+      // 按章节渲染未斩题号网格
       let html = '';
       CHAPTERS.forEach(ch => {
-        const chQuestions = ALL_QUESTIONS.filter(q => q.chapter_index === ch.index);
+        const chQuestions = activeQuestions.filter(q => q.chapter_index === ch.index);
         let chCorrect = 0;
         let chWrong = 0;
         let chUnans = 0;
@@ -7157,12 +7291,12 @@
         html = '<div style="text-align:center; padding:30px; color:var(--text-muted); font-size:13px;">当前筛选条件下暂无题目</div>';
       }
 
-      container.innerHTML = html;
+      container.innerHTML = html.trim() ? html : '<div style="text-align:center; padding:28px 16px; color:#64748b; font-size:13px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px;">🎉 当前筛选下的章节题目已全部斩光！可在下方「⚔️ 已斩题目列表」查看或撤回。</div>';
     }
 
     function jumpFromOverviewToQuestion(qId) {
       const q = ALL_QUESTIONS.find(item => item.id === qId);
-      if (!q) return;
+      if (!q || isQuestionSlashed(q.id)) return;
 
       closeOverviewModal();
       dsChapterFilter = 'all';
