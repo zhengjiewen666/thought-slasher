@@ -3766,16 +3766,24 @@
     // 5. 首页统计与章节列表渲染
     // ==========================================
     function updateHomeStats() {
-      const activeQuestions = getActiveQuestions();
+      const slashedSet = getSlashedIdSet();
+      const activeQuestions = ALL_QUESTIONS.filter(q => !slashedSet.has(q.id));
       const activeIdSet = new Set(activeQuestions.map(q => q.id));
       const slashedCount = Math.max(0, ALL_QUESTIONS.length - activeQuestions.length);
 
       let answeredCount = 0;
       let correctCount = 0;
-      Object.entries(userStore.history || {}).forEach(([qId, h]) => {
-        if (!h || !activeIdSet.has(qId)) return;
-        answeredCount++;
-        if (h.isCorrect) correctCount++;
+      ALL_QUESTIONS.forEach(q => {
+        if (slashedSet.has(q.id)) {
+          answeredCount++;
+          correctCount++;
+          return;
+        }
+        const h = userStore.history ? userStore.history[q.id] : null;
+        if (h) {
+          answeredCount++;
+          if (h.isCorrect) correctCount++;
+        }
       });
       const acc = answeredCount > 0 ? Math.round((correctCount / answeredCount) * 100) : 0;
 
