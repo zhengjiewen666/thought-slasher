@@ -1838,12 +1838,35 @@
       backdrop-filter: blur(8px);
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       white-space: nowrap;
+      max-width: calc(100vw - 24px);
     }
     .app-toast.show {
       opacity: 1;
       transform: translateX(-50%) translateY(0);
+    }
+    .app-toast.show.has-action {
+      pointer-events: auto;
+    }
+    .app-toast-undo-btn {
+      margin-left: 4px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      border: 1px solid rgba(251, 191, 36, 0.6);
+      background: rgba(251, 191, 36, 0.22);
+      color: #fde68a;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+    .app-toast-undo-btn:hover {
+      background: rgba(251, 191, 36, 0.36);
+    }
+    .app-toast-undo-btn:active {
+      transform: scale(0.96);
     }
 
     /* 题库全景总览弹窗 (Overview Modal) */
@@ -3277,9 +3300,25 @@
     let autoSyncTimer = null;
 
         // ==========================================
-    // 2.5 交互体验增强：悬浮气泡提示 (Toast)
+    // 2.5 交互体验增强：悬浮气泡提示 (Toast) + 3秒 Undo 撤回
     // ==========================================
-    function showToast(msg) {
+    let pendingToastUndo = null;
+
+    function triggerPendingToastUndo() {
+      const fn = pendingToastUndo;
+      pendingToastUndo = null;
+      const t = document.getElementById('appToast');
+      if (t) {
+        clearTimeout(t._timer);
+        t.classList.remove('show', 'has-action');
+      }
+      if (typeof fn === 'function') {
+        fn();
+      }
+    }
+    window.triggerPendingToastUndo = triggerPendingToastUndo;
+
+    function showToast(msg, options = {}) {
       let t = document.getElementById('appToast');
       if (!t) {
         t = document.createElement('div');
@@ -3287,12 +3326,38 @@
         t.className = 'app-toast';
         document.body.appendChild(t);
       }
-      t.innerHTML = `<span>💡</span> ${msg}`;
+      const undoFn = (options && typeof options.undoAction === 'function') ? options.undoAction : null;
+      const duration = (options && typeof options.duration === 'number') ? options.duration : (undoFn ? 3000 : 2200);
+      pendingToastUndo = undoFn;
+
+      t.innerHTML = '';
+      const msgSpan = document.createElement('span');
+      msgSpan.textContent = `💡 ${msg}`;
+      t.appendChild(msgSpan);
+
+      if (undoFn) {
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'app-toast-undo-btn';
+        undoBtn.textContent = '↩️ Undo 撤回';
+        undoBtn.onclick = (e) => {
+          if (e && e.stopPropagation) e.stopPropagation();
+          triggerPendingToastUndo();
+        };
+        t.appendChild(undoBtn);
+        t.classList.add('has-action');
+      } else {
+        t.classList.remove('has-action');
+      }
+
       t.classList.add('show');
       clearTimeout(t._timer);
       t._timer = setTimeout(() => {
-        t.classList.remove('show');
-      }, 2200);
+        t.classList.remove('show', 'has-action');
+        if (pendingToastUndo === undoFn) {
+          pendingToastUndo = null;
+        }
+      }, duration);
     }
 
     function setSyncUI(state, text) {
@@ -6756,6 +6821,39 @@
         return;
       }
 
+      const baseKeySnapshot = getCanonicalPracticeModuleKey(currentModuleKey);
+      const savedRoundRef = (currentSavedRoundId && Array.isArray(userStore.wrongRounds))
+        ? userStore.wrongRounds.find(r => r.id === currentSavedRoundId)
+        : null;
+      const slashSnapshot = {
+        subject: activeSubject,
+        q,
+        qId: q.id,
+        prevIndex: currentIndex,
+        prevMode: currentMode,
+        prevModuleKey: currentModuleKey,
+        baseKey: baseKeySnapshot,
+        prevReciteMode: isReciteMode,
+        prevWrongStudyMode: currentWrongStudyMode,
+        prevWrongCategoryTitle: currentWrongCategoryTitle,
+        prevSavedRoundId: currentSavedRoundId,
+        hadWrongRec: !!(userStore.wrongBook && userStore.wrongBook[q.id]),
+        prevWrongRec: (userStore.wrongBook && userStore.wrongBook[q.id]) ? JSON.parse(JSON.stringify(userStore.wrongBook[q.id])) : null,
+        prevWrongAns: wrongSessionAnswers[q.id] ? { ...wrongSessionAnswers[q.id] } : null,
+        prevMixedAns: mixedSessionAnswers[q.id] ? { ...mixedSessionAnswers[q.id] } : null,
+        prevBookmarkAns: bookmarkSessionAnswers[q.id] ? { ...bookmarkSessionAnswers[q.id] } : null,
+        prevModuleSessAns: (userStore.moduleSessions?.[baseKeySnapshot]?.answers?.[q.id]) ? { ...userStore.moduleSessions[baseKeySnapshot].answers[q.id] } : null,
+        prevMixedSess: (currentMode === 'mixed' && currentModuleKey && userStore.mixedSessions?.[currentModuleKey])
+          ? JSON.parse(JSON.stringify(userStore.mixedSessions[currentModuleKey]))
+          : null,
+        prevRoundHadSlashed: !!(savedRoundRef && Array.isArray(savedRoundRef.slashedIds) && savedRoundRef.slashedIds.includes(q.id)),
+        prevRoundReciteIndex: savedRoundRef ? savedRoundRef.reciteIndex : 0,
+        prevRoundReciteQId: savedRoundRef ? (savedRoundRef.reciteQId || '') : '',
+        prevRoundPracticeIndex: savedRoundRef ? savedRoundRef.practiceIndex : 0,
+        prevRoundPracticeQId: savedRoundRef ? (savedRoundRef.practiceQId || '') : '',
+        wasOnlyQuestion: currentQuestions.length === 1
+      };
+
       const wasInWrongBook = isQuestionInWrongBook(q.id);
       if (userStore.wrongBook[q.id]) {
         userStore.wrongBook[q.id].removedTime = now;
@@ -6767,13 +6865,10 @@
       userStore.slashedBook[q.id] = { slashed: true, timestamp: now };
 
       // 若正在背/刷某一遍存档，也将本题记录到该遍的已斩列表
-      if (currentSavedRoundId && Array.isArray(userStore.wrongRounds)) {
-        const round = userStore.wrongRounds.find(r => r.id === currentSavedRoundId);
-        if (round) {
-          if (!Array.isArray(round.slashedIds)) round.slashedIds = [];
-          if (!round.slashedIds.includes(q.id)) round.slashedIds.push(q.id);
-          round.updatedAt = now;
-        }
+      if (savedRoundRef) {
+        if (!Array.isArray(savedRoundRef.slashedIds)) savedRoundRef.slashedIds = [];
+        if (!savedRoundRef.slashedIds.includes(q.id)) savedRoundRef.slashedIds.push(q.id);
+        savedRoundRef.updatedAt = now;
       }
 
       userStore.last_modified = now;
@@ -6784,12 +6879,18 @@
         if (currentIndex < currentQuestions.length - 1) {
           currentIndex++;
           renderCurrentQuestion();
-          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！移出错题本，自动下一题' : '⚔️ 已斩掉此题！自动下一题');
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！移出错题本，自动下一题' : '⚔️ 已斩掉此题！自动下一题', {
+            duration: 3000,
+            undoAction: () => undoLastSlash(slashSnapshot)
+          });
         } else {
           const wrongTag = document.getElementById('analysisWrongCountTag');
           if (wrongTag) wrongTag.style.display = 'none';
           updateSlashButtonsUI(q);
-          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题');
+          showToast(wasInWrongBook ? '⚔️ 已斩掉此题！已移出错题本（本题为最后一题）' : '⚔️ 已斩掉此题！本题已为最后一题', {
+            duration: 3000,
+            undoAction: () => undoLastSlash(slashSnapshot)
+          });
         }
         return;
       }
@@ -6821,19 +6922,19 @@
             updatedAt: now
           };
         }
-        if (currentSavedRoundId && Array.isArray(userStore.wrongRounds)) {
-          const round = userStore.wrongRounds.find(r => r.id === currentSavedRoundId);
-          if (round) {
-            if (isReciteMode) { round.reciteIndex = 0; round.reciteQId = ''; }
-            else { round.practiceIndex = 0; round.practiceQId = ''; }
-            round.updatedAt = now;
-          }
+        if (savedRoundRef) {
+          if (isReciteMode) { savedRoundRef.reciteIndex = 0; savedRoundRef.reciteQId = ''; }
+          else { savedRoundRef.practiceIndex = 0; savedRoundRef.practiceQId = ''; }
+          savedRoundRef.updatedAt = now;
         }
         saveStore(true);
+        goHome();
         showToast(currentMode === 'wrong'
           ? '⚔️ 已斩掉！🎉 本组错题已全部斩光！'
-          : '⚔️ 已斩掉！🎉 本组题目已全部斩光！（可在首页「已斩题目列表」查看）');
-        goHome();
+          : '⚔️ 已斩掉！🎉 本组题目已全部斩光！（可在首页「已斩题目列表」查看）', {
+          duration: 3000,
+          undoAction: () => undoLastSlash(slashSnapshot)
+        });
         return;
       }
 
@@ -6860,7 +6961,116 @@
       }
 
       renderCurrentQuestion();
-      showToast(`⚔️ 已斩掉此题！仅留「已斩题目列表」（本组剩余 ${currentQuestions.length} 题）`);
+      showToast(`⚔️ 已斩掉此题！仅留「已斩题目列表」（本组剩余 ${currentQuestions.length} 题）`, {
+        duration: 3000,
+        undoAction: () => undoLastSlash(slashSnapshot)
+      });
+    }
+
+    function undoLastSlash(snap) {
+      if (!snap || activeSubject !== snap.subject) return;
+      const now = Date.now();
+      clearAutoNextTimer();
+
+      if (!userStore.slashedBook) userStore.slashedBook = {};
+      userStore.slashedBook[snap.qId] = { slashed: false, timestamp: now };
+
+      if (snap.hadWrongRec && snap.prevWrongRec) {
+        userStore.wrongBook[snap.qId] = snap.prevWrongRec;
+      } else if (!snap.hadWrongRec && userStore.wrongBook) {
+        delete userStore.wrongBook[snap.qId];
+      }
+
+      if (snap.prevSavedRoundId && Array.isArray(userStore.wrongRounds)) {
+        const round = userStore.wrongRounds.find(r => r.id === snap.prevSavedRoundId);
+        if (round) {
+          if (!snap.prevRoundHadSlashed && Array.isArray(round.slashedIds)) {
+            round.slashedIds = round.slashedIds.filter(id => id !== snap.qId);
+          }
+          if (snap.wasOnlyQuestion) {
+            if (snap.prevReciteMode) {
+              round.reciteIndex = snap.prevRoundReciteIndex;
+              round.reciteQId = snap.prevRoundReciteQId;
+            } else {
+              round.practiceIndex = snap.prevRoundPracticeIndex;
+              round.practiceQId = snap.prevRoundPracticeQId;
+            }
+          }
+          round.updatedAt = now;
+        }
+      }
+
+      if (snap.prevModuleSessAns && snap.baseKey) {
+        if (!userStore.moduleSessions) userStore.moduleSessions = {};
+        if (!userStore.moduleSessions[snap.baseKey]) {
+          userStore.moduleSessions[snap.baseKey] = { isolated: true, answers: {}, index: snap.prevIndex, startedAt: now, updatedAt: now };
+        }
+        if (!userStore.moduleSessions[snap.baseKey].answers) userStore.moduleSessions[snap.baseKey].answers = {};
+        userStore.moduleSessions[snap.baseKey].answers[snap.qId] = snap.prevModuleSessAns;
+        userStore.moduleSessions[snap.baseKey].updatedAt = now;
+      }
+
+      if (snap.prevMixedSess && snap.prevModuleKey && snap.wasOnlyQuestion) {
+        if (!userStore.mixedSessions) userStore.mixedSessions = {};
+        userStore.mixedSessions[snap.prevModuleKey] = snap.prevMixedSess;
+      }
+
+      userStore.last_modified = now;
+
+      const quizActive = !!document.getElementById('viewQuiz')?.classList.contains('active');
+      if (quizActive && currentMode === snap.prevMode && currentModuleKey === snap.prevModuleKey) {
+        if (snap.prevMode === 'exam_review') {
+          currentIndex = Math.min(Math.max(0, snap.prevIndex), Math.max(0, currentQuestions.length - 1));
+          saveStore(true);
+          renderCurrentQuestion();
+        } else {
+          const insertIdx = Math.min(Math.max(0, snap.prevIndex), currentQuestions.length);
+          if (!currentQuestions.some(item => item.id === snap.qId)) {
+            currentQuestions.splice(insertIdx, 0, snap.q);
+          }
+          currentIndex = insertIdx;
+          if (snap.prevWrongAns) wrongSessionAnswers[snap.qId] = snap.prevWrongAns;
+          if (snap.prevMixedAns) mixedSessionAnswers[snap.qId] = snap.prevMixedAns;
+          if (snap.prevBookmarkAns) bookmarkSessionAnswers[snap.qId] = snap.prevBookmarkAns;
+
+          if (currentMode === 'mixed') {
+            persistCurrentMixedSession(true);
+          } else if (currentMode === 'wrong' || currentMode === 'bookmark' || currentMode === 'unanswered' || currentMode === 'full_recite' || (currentModuleKey && currentModuleKey.endsWith('_recite'))) {
+            saveWrongProgressForCurrent(true);
+          } else {
+            if (!userStore.moduleProgress) userStore.moduleProgress = {};
+            if (currentModuleKey) userStore.moduleProgress[currentModuleKey] = currentIndex;
+            saveStore(true);
+          }
+          renderCurrentQuestion();
+        }
+      } else if (snap.wasOnlyQuestion && document.getElementById('viewHome')?.classList.contains('active')) {
+        currentMode = snap.prevMode;
+        currentModuleKey = snap.prevModuleKey;
+        isReciteMode = snap.prevReciteMode;
+        currentWrongStudyMode = snap.prevWrongStudyMode;
+        currentWrongCategoryTitle = snap.prevWrongCategoryTitle;
+        currentSavedRoundId = snap.prevSavedRoundId;
+        currentQuestions = [snap.q];
+        currentIndex = 0;
+        if (snap.prevWrongAns) wrongSessionAnswers[snap.qId] = snap.prevWrongAns;
+        if (snap.prevMixedAns) mixedSessionAnswers[snap.qId] = snap.prevMixedAns;
+        if (snap.prevBookmarkAns) bookmarkSessionAnswers[snap.qId] = snap.prevBookmarkAns;
+        if (currentMode === 'mixed') {
+          persistCurrentMixedSession(true);
+        } else {
+          if (!userStore.moduleProgress) userStore.moduleProgress = {};
+          if (currentModuleKey) userStore.moduleProgress[currentModuleKey] = 0;
+          saveStore(true);
+        }
+        setupQuizSession();
+      } else {
+        saveStore(true);
+        updateHomeStats();
+        renderChapterList();
+      }
+
+      showToast('↩️ 已撤回刚才的斩题，题目已恢复');
     }
 
     function removeCurrentFromWrongBook() {
@@ -7621,12 +7831,20 @@
         return;
       }
 
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-
       const activeTag = document.activeElement?.tagName;
       if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || document.activeElement?.isContentEditable) {
         return;
       }
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'KeyZ' || (e.key || '').toLowerCase() === 'z')) {
+        if (pendingToastUndo && !isAnyModalOpen()) {
+          e.preventDefault();
+          triggerPendingToastUndo();
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       const viewQuiz = document.getElementById('viewQuiz');
       if (!viewQuiz || !viewQuiz.classList.contains('active') || isAnyModalOpen()) return;
@@ -7767,7 +7985,7 @@
         isTracking = false;
         return;
       }
-      if (target && target.closest && target.closest('.ds-code-block, .ds-table-wrap')) {
+      if (target && target.closest && target.closest('.ds-code-block, .ds-table-wrap, .app-toast')) {
         isTracking = false;
         return;
       }
