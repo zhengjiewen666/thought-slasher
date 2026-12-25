@@ -3621,7 +3621,7 @@
     async function fetchCloudData() {
       // 优先请求当前域下的 Vercel Serverless API (/api/sync)
       try {
-        const res = await fetch('/api/sync?t=' + Date.now(), {
+        const res = await fetch('api/sync?t=' + Date.now(), {
           cache: 'no-store',
           headers: { 'Accept': 'application/json' }
         });
@@ -3654,7 +3654,7 @@
     async function pushCloudData(data) {
       // 优先通过 Vercel API 推送
       try {
-        const res = await fetch('/api/sync', {
+        const res = await fetch('api/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(data)
